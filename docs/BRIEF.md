@@ -1,16 +1,16 @@
 # Ghost Relay firmware brief: network and DMX relay node
 
-For Claude Code. From Will. Written 29 November 2026. Product name: **Ghost Relay**. Repository and file name form: `ghost-relay`.
+For Claude Code. From the owner. Written 29 November 2026. Product name: **Ghost Relay**. Repository and file name form: `ghost-relay`.
 
-(Kept here verbatim as the plan of record. Answers and changes agreed with Will since are noted in the stage reports and in `CLAUDE.md`.)
+(Kept here as the plan of record, with the owner's name taken out. Answers and changes agreed with the owner since are noted in the stage reports and in `CLAUDE.md`.)
 
 ## 1. Goal
 
 Build professional-quality ESP32 firmware for relay units that follow wired DMX/RDM, Art-Net and sACN. It must grow to cover many relay boards (1 to 16 relays), set up in the browser, with plugins for sensors and other hardware. Borrow from Ghostlight's firmware rather than starting again.
 
-The first target is Will's own 8-relay unit. Get it working before anything else.
+The first target is the owner's own 8-relay unit. Get it working before anything else.
 
-## 2. Decisions Will has made
+## 2. Decisions the owner has made
 
 | Topic | Decision |
 |---|---|
@@ -23,16 +23,16 @@ The first target is Will's own 8-relay unit. Get it working before anything else
 | Sensor link | From another ESP32, as DMX values, over the network or down a DMX cable (selectable) |
 | Signal loss | Set per relay: off, stay, or on. Default off |
 | Switching | Adjustable on and off levels, with a minimum time between switches |
-| Order of work | Will's 8-relay unit first |
+| Order of work | The owner's 8-relay unit first |
 
 Specific sensors are not chosen yet. Make the plugin system generic and prove it with one simple example.
 
 ## 3. How to work
 
-1. Work one stage at a time (sections 7 to 10). At the end of each stage, report and wait for Will's go-ahead.
-2. Ask Will when you are unsure and the answer changes behaviour, wiring or scope. He is happy to answer. Offer a recommended default with each question.
-3. Pin numbers and behaviour in this brief come from design work and web research. **Nothing for the relay unit has been built or tested.** Check against datasheets and code, and tell Will if something here is wrong.
-4. Never report anything as working on hardware unless it was run on hardware. Say what was compiled, what was host-tested and what still needs the bench. Give Will bench checklists with expected results.
+1. Work one stage at a time (sections 7 to 10). At the end of each stage, report and wait for the owner's go-ahead.
+2. Ask the owner when you are unsure and the answer changes behaviour, wiring or scope. Offer a recommended default with each question.
+3. Pin numbers and behaviour in this brief come from design work and web research. **Nothing for the relay unit has been built or tested.** Check against datasheets and code, and tell the owner if something here is wrong.
+4. Never report anything as working on hardware unless it was run on hardware. Say what was compiled, what was host-tested and what still needs the bench. Give the owner bench checklists with expected results.
 5. Warnings fail the build. Keep it that way.
 6. Create a `CLAUDE.md` in Stage 0 holding these working rules and the build and test commands.
 
@@ -43,7 +43,7 @@ Specific sensors are not chosen yet. Make the plugin system generic and prove it
 - ESP-IDF **v5.2.6**
 - The companion `ghostlight-node` repository holds hardware only. Do not need it.
 
-**Licence.** MIT, "Copyright (c) 2025 ThinhCNTT22". Keep `LICENSE` and that notice, add Will's own line beside it, and credit the source in the README. Keep `components/esp_dmx/LICENSE` too. Use the name Ghost Relay everywhere a user or a controller can see one (hostname and AP name such as `GhostRelay-A1B2`, Art-Net names, RDM labels, web page). Ghost Relay is a separate project: the README must say it is based on Ghostlight's firmware and is not affiliated with or endorsed by its author.
+**Licence.** MIT, "Copyright (c) 2025 ThinhCNTT22". Keep `LICENSE` and that notice, add the owner's own line beside it, and credit the source in the README. Keep `components/esp_dmx/LICENSE` too. Use the name Ghost Relay everywhere a user or a controller can see one (hostname and AP name such as `GhostRelay-A1B2`, Art-Net names, RDM labels, web page). Ghost Relay is a separate project: the README must say it is based on Ghostlight's firmware and is not affiliated with or endorsed by its author.
 
 **Start by copying the whole repository at that commit into a new one**, then adapt. Do not hand-pick files: the components depend on each other. `docs/DEVELOPING.md` is the authoritative guide; older planning documents in the repository are out of date.
 
@@ -67,7 +67,7 @@ Art-Net and sACN receivers and transmitters, merge engine, DMX/RDM handler and v
 | `merge_engine.c` | Sized to `CONFIG_DMX_PORTS` (`MERGE_PORTS`). Extend it to cover relay universes |
 | `artnet_receiver.h`, `app_artnet.c` | `ARTNET_NODE_PORTS` is the DMX port count. ArtPollReply must advertise relay universes as outputs so controllers find the node and unicast to it. Check what ArtAddress does for them |
 | `sacn_receiver.h` | `SACN_MAX_UNIVERSES` is 8 |
-| `config_manager.c`, `port_defaults()` | Ports default to DMX **output**. That is unsafe on Will's unit (section 5) |
+| `config_manager.c`, `port_defaults()` | Ports default to DMX **output**. That is unsafe on the owner's unit (section 5) |
 | `dmx_handler.c`, `install_driver()` | Only personality is "Full universe", 512; product category is data; labels say ESP-NODE-2RDM |
 | Merge defaults | Loss behaviour is hold last look; source timeout 3 s. DMX input loss is declared after 1 s. On DMX loss, remove that source from the relay merge straight away (`terminated`) |
 | `app_indicator.c` | Factory reset relies on the GPIO0 button |
@@ -75,7 +75,7 @@ Art-Net and sACN receivers and transmitters, merge engine, DMX/RDM handler and v
 | `components/board` | Pins and port count are compile-time macros. Only 1 to 4 DMX ports are allowed, and every existing board uses 2, so test 1. Stage 2 also needs boards with none |
 | Classic ESP32 | The author's table says the 1.2.0 release boots and answers Art-Net on a DevKitC, but **DMX ports are not checked**. Treat DMX and RDM on ESP32 as unproven |
 | Memory | Tight even on the author's PSRAM board (low-water mark about 17 KB under load). The first target has no PSRAM. Measure at every stage |
-| `sdkconfig.defaults` | RDM manufacturer ID `0x7ff0` is in the prototype range. A product needs Will's own ESTA ID |
+| `sdkconfig.defaults` | RDM manufacturer ID `0x7ff0` is in the prototype range. A product needs the owner's own ESTA ID |
 
 ## 5. First target: board `relay8-pico`
 
@@ -115,7 +115,7 @@ Design this in Stage 1 so later stages add to it instead of rewriting it.
 - **Patch.** By default relays take consecutive channels from one start address. The data model must also allow any relay to take its own universe and channel (used in Stage 4). Support up to 4 relay universes.
 - **Resource registry.** Every driver and plugin claims its pins and buses; conflicts are refused with a clear message.
 
-## 7. Stage 0 and Stage 1: Will's unit
+## 7. Stage 0 and Stage 1: the owner's unit
 
 ### Stage 0: baseline
 
@@ -125,7 +125,7 @@ Copy the repository, run the host tests, build the existing boards, and record r
 
 **Control**
 - Sources: wired DMX, Art-Net, sACN. Selectable: wired only, network only, or both.
-- Default: both, merged highest-takes-precedence by the existing merge engine, sACN priority honoured. (Assumption: confirm with Will.)
+- Default: both, merged highest-takes-precedence by the existing merge engine, sACN priority honoured. (Assumption: confirm with the owner.)
 - ArtSync and sACN sync latch relay changes as they do DMX output.
 
 **Switching** (proposed defaults, adjustable per relay in the web page)
@@ -154,12 +154,12 @@ Live relay states and values, source status, patch and switching settings, loss 
 Distinct patterns for starting, setup needed, no data, receiving, signal lost, identify, fault and safe mode.
 
 **Recovery**
-Keep the boot-loop guard (relays off in safe mode). Propose to Will a factory reset that needs no button, and wait for his answer before building it.
+Keep the boot-loop guard (relays off in safe mode). Propose to the owner a factory reset that needs no button, and wait for the answer before building it.
 
 **Done when**
 - Host tests cover thresholds, minimum time, loss actions, boot state, patch limits and settings sanitising.
 - All existing tests, fuzzers and board builds pass.
-- Will has a bench checklist covering: boot clicks; relay order; wired desk control; RDM discovery, addressing and identify; Art-Net and sACN; each loss action; update over the web; a 24-hour run with all relays on, recording lowest free memory.
+- The owner has a bench checklist covering: boot clicks; relay order; wired desk control; RDM discovery, addressing and identify; Art-Net and sACN; each loss action; update over the web; a 24-hour run with all relays on, recording lowest free memory.
 
 ## 8. Stage 2: set up any board in the web page
 
@@ -186,7 +186,7 @@ Candidate presets. Pins come from community ESPHome pages, **not** tested or che
 | KinCony KC868-A8 (ESP32) | PCF8574 relays at 0x24, active low; SDA 4, SCL 5; LAN8720 MDC 23, MDIO 18, clock out on 17, PHY address 0; RS-485 pins not confirmed. Source: https://devices.esphome.io/devices/KinCony-KC868-A8 |
 | Waveshare ESP32-S3-ETH-8DI-8RO | TCA9554 relays at 0x20, active high; SDA 42, SCL 41; W5500 SCK 15, MOSI 13, MISO 14, CS 16, INT 12; RS-485 TX 17, RX 18, no direction pin listed (RDM may not work); WS2812 38; inputs 4 to 11. Source: https://devices.esphome.io/devices/waveshare-esp32-s3-eth-8di-8ro/ |
 
-Ask Will which boards he actually has before writing presets.
+Ask the owner which boards he actually has before writing presets.
 
 ## 10. Stage 4: plugins and sensor nodes
 
@@ -203,35 +203,35 @@ Ask Will which boards he actually has before writing presets.
 - "Switch relays directly" needs no rules engine: patch a relay to the sensor's universe and channel and use its switching settings. Give sensors their own universe so they do not fight the desk. Loss actions apply if the sensor goes quiet.
 - Relay units can also use local input plugins the same way.
 
-**Outputs**: live values on the web page; the desk reads the Art-Net or sACN channels; publishers for OSC, MQTT and HTTP. Ask Will which software he uses and build that publisher first.
+**Outputs**: live values on the web page; the desk reads the Art-Net or sACN channels; publishers for OSC, MQTT and HTTP. Ask the owner which software he uses and build that publisher first.
 
 **Prove it** with one digital input plugin (button or motion sensor, debounced) switching a relay on another unit, over network and over cable. If analogue inputs are added on classic ESP32, avoid ADC2 pins while Wi-Fi is in use.
 
-## 11. Questions for Will
+## 11. Questions for the owner
 
 Ask each before the work that depends on it.
 
 1. Does he have or plan to get an ESTA manufacturer ID?
 2. When wired DMX and network both arrive: highest wins (proposed), or wired takes priority?
-3. Are the switching defaults in Stage 1 right for his loads?
+3. Are the switching defaults in Stage 1 right for the loads?
 4. How should factory reset work without a button?
 5. Relay board check: is it active low, and is the header order GND, IN1 to IN8, VCC?
 6. Stage 3: which ready-made boards?
 7. Stage 4: which show software and which sensors?
 
-## 12. Out of scope unless Will asks
+## 12. Out of scope unless the owner asks
 
 Network-to-DMX and DMX-to-network as relay-unit features (leave Ghostlight's existing port modes working on boards wired for them), ESP-NOW, sensors over RDM, on-device scripting, rule builder, interlocked or timed relay modes.
 
 ## Added after the brief
 
-- 29 November 2026, Will: when done, Ghost Relay goes on his GitHub page, with a browser flasher and a configurator.
-- 29 November 2026, Will's answers to section 11 and the Stage 0 report:
+- 29 November 2026, the owner: when done, Ghost Relay goes on the DefeatedWarrior GitHub page, with a browser flasher and a configurator.
+- 29 November 2026, the owner's answers to section 11 and the Stage 0 report:
   1. No ESTA manufacturer ID. Keep the prototype ID (`0x7FF0`) for now.
   2. Wired DMX and network together: make it a setting (highest wins, or one side first).
   3. Switching levels and timing: make them settings (the Stage 1 numbers are the defaults).
   4. Factory reset without a button: yes to the power-cycle reset (5 short power-ups).
   5. The relay board is active low.
   6. Drop Ghostlight's own boards (`esp-node-2rdm`, `ghostlight-rev1`); keep both DevKitCs.
-  7. Ghostlight is Will's own project, so the README's "not affiliated or endorsed" line does not apply.
-  8. Configurator: yes. A page on Will's GitHub site that builds the hardware and settings file, imports and exports it, and sends it over USB as the flasher does. After Stage 2; the flasher can follow Stage 1.
+  7. Ghostlight is the owner's own project, so the README's "not affiliated or endorsed" line does not apply.
+  8. Configurator: yes. A page on the DefeatedWarrior GitHub site that builds the hardware and settings file, imports and exports it, and sends it over USB as the flasher does. After Stage 2; the flasher can follow Stage 1.

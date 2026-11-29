@@ -4,28 +4,28 @@ Ghost Relay is ESP32 firmware for relay units that follow wired DMX/RDM,
 Art-Net and sACN (1 to 16 relays, classic ESP32 and ESP32-S3, set up in the
 browser, compiled-in plugins). It started as an unmodified copy of the
 Ghostlight Node firmware 1.2.1 (commit `80ee490c34d7`, first commit here).
-The owner is Will. His brief, [`docs/BRIEF.md`](docs/BRIEF.md) (29 November
+The owner is DefeatedWarrior on GitHub. The brief, [`docs/BRIEF.md`](docs/BRIEF.md) (29 November
 2026), sets the stages, decisions and open questions.
 **[`docs/DESIGN.md`](docs/DESIGN.md) holds every decision since and the
 current design: read it first, and update it in the same commit as the code.**
-Inputs and outputs are modular drivers (Will, 29 November 2026): relays are one
+Inputs and outputs are modular drivers (29 November 2026): relays are one
 output driver; analogue outputs and input drivers plug into the same interfaces. When done, Ghost Relay
-goes on Will's GitHub page with a browser flasher and a configurator.
+goes on the DefeatedWarrior GitHub page with a browser flasher and a configurator.
 
 ## How to work
 
-1. Work one stage at a time (Stage 0 baseline, 1 Will's 8-relay unit, 2 any
+1. Work one stage at a time (Stage 0 baseline, 1 the owner's 8-relay unit, 2 any
    board set up in the web page, 3 Ethernet / expanders / ready-made boards,
    4 plugins and sensor nodes). At the end of each stage, report and **wait for
-   Will's go-ahead** before starting the next.
-2. Ask Will when unsure and the answer changes behaviour, wiring or scope.
+   the owner's go-ahead** before starting the next.
+2. Ask the owner when unsure and the answer changes behaviour, wiring or scope.
    Offer a recommended default with each question.
 3. Pin numbers and behaviour in the brief come from design work and web
    research. Nothing for the relay unit has been built or tested. Check them
-   against datasheets and code, and tell Will when something is wrong.
+   against datasheets and code, and tell the owner when something is wrong.
 4. Never report anything as working on hardware unless it ran on hardware.
    Say what was compiled, what was host-tested and what still needs the bench.
-   Give Will bench checklists with expected results.
+   Give the owner bench checklists with expected results.
 5. Warnings fail the build. Keep it that way (firmware: `CMakeLists.txt` adds
    `-Werror` for `main/` and `components/`; host tests: `-Werror`).
 6. Measure image size, IRAM and free memory at every stage and add a row to
@@ -70,8 +70,10 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   No `#ifdef TEST` or stubs inside `components/` or `main/`.
 - `components/esp_dmx` is vendored with local fixes marked `WIFIDMX`. Never
   replace it with upstream.
-- The other planning documents under `docs/` (and `docs/history/`,
-  `docs/modules/`) are Ghostlight's and out of date.
+- Ghostlight's old planning documents were removed; `docs/` holds only
+  Ghost Relay's own (BRIEF, DESIGN, DEVELOPING, SIZES, BENCH-STAGE1).
+- Nothing published carries the owner's personal name: use "DefeatedWarrior"
+  or "the owner".
 
 ## Traps to remember
 
@@ -79,7 +81,7 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   uses GPIO 6, 7, 8, 11, 16, 17. GPIO 9 and 10 (relays 1 and 2) are free but
   are UART1's IO_MUX pins. GPIO5 (relay 3) is a strap. GPIO12 must be low at
   boot. GPIO33 (status LED) is also the 32 kHz crystal pin.
-- Ghost Relay never sends DMX (Will's strip-down, `docs/DESIGN.md`), and
+- Ghost Relay never sends DMX (the owner's strip-down, `docs/DESIGN.md`), and
   `relay8-pico`'s DMX in and out are wired in parallel (passive thru).
   Every board's port modes are masked to `BOARD_MODES_RECEIVE` (disabled,
   DMX input, RDM responder); `config_sanitize()`, `config_update_problem()`
@@ -100,6 +102,6 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   (`tests/host/stubs/sdkconfig.h`); `test_relay8` and `test_boards_relay8`
   build the 1-port relay8-pico (`tests/host/stubs_relay8/`).
 - RDM UID manufacturer ID `0x7ff0` and Art-Net `EstaMan` `0x7FF0` are ESTA's
-  prototype range; a product needs Will's own ESTA ID.
+  prototype range; a product needs the owner's own ESTA ID.
 - The USB setup protocol keeps Ghostlight's `#GL` prefix so a browser flasher
-  and configurator on Will's GitHub page can use it.
+  and configurator on the DefeatedWarrior GitHub page can use it.

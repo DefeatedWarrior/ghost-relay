@@ -12,15 +12,15 @@ Ghost Relay is built on the
 ## Status
 
 **Stage 1: relay output for `relay8-pico`, written, built and host-tested,
-then stripped down to a simple receiver (one universe, one page). Stage 1
-was flashed once on the first unit; the strip-down has not run on hardware
-yet.** The bench
-checks still to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
+then stripped down to a simple receiver (one universe, one page). The
+stripped-down build runs on the first unit and follows Art-Net from two
+sources; the full bench checklist has not been run yet.** The checks still
+to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
 
 | Stage | What it adds | State |
 |---|---|---|
 | 0 | Baseline copy, rename, `relay8-pico` build | done (compile and host tests only) |
-| 1 | Relay output on the 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | built and host-tested; bench checks to do |
+| 1 | Relay output on the 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | runs on the first unit; bench checklist to do |
 | 2 | Any board set up in the web page: one image per chip family | not started |
 | 3 | Ethernet (W5500, LAN8720), I2C and shift-register relay drivers, ready-made boards | not started |
 | 4 | Plugins and sensor nodes | not started |
@@ -68,8 +68,8 @@ make -C tests/host test                   # host unit tests and fuzz seeds (no E
 
 Warnings fail the build, in the firmware and in the host tests.
 [`docs/DEVELOPING.md`](docs/DEVELOPING.md) is the developer guide: boards,
-feature switches, code layout, tests, CI and releases. The other planning
-documents under `docs/` come from Ghostlight and are out of date.
+feature switches, code layout, tests, CI and releases;
+[`docs/DESIGN.md`](docs/DESIGN.md) records the design and its decisions.
 
 ## Credits and licence
 

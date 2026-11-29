@@ -2,13 +2,15 @@
 
 Working notes for whoever picks the work up next (people or Claude). They hold
 the decisions made so far and why, so a new session does not have to work
-them out again. [`BRIEF.md`](BRIEF.md) is Will's brief; this file says how it
+them out again. [`BRIEF.md`](BRIEF.md) is the owner's brief; this file says how it
 is being built. Keep it current: change it in the same commit as the code.
 
 Status: Stage 0 done (commit `1fd7c70`). Stage 1 written, built and
-host-tested, and flashed once on Will's unit. After that flash Will asked for
-the strip-down below; it is built and host-tested, not yet on hardware.
-Waiting for the bench and Will's go-ahead.
+host-tested, and flashed once on the owner's unit. After that flash the owner asked for
+the strip-down below. The strip-down runs on the unit (29 November 2026:
+the owner reports it working; a 12-minute log showed two Art-Net sources
+merged, steady memory, and the 3 s timeout that led to the 10 s default).
+The 10 s build and the full bench checklist have not run yet.
 
 ### Stage 1 progress
 
@@ -50,7 +52,7 @@ Not covered by host tests (in `main/`, which the host tests don't build):
 the output task, the LED choice, the power-cycle count, the RDM address
 sync and the web handlers. They are on the bench list.
 
-## Will's decisions (29 November 2026)
+## The owner's decisions (29 November 2026)
 
 | Question | Answer |
 |---|---|
@@ -60,12 +62,12 @@ sync and the web handlers. They are on the bench list.
 | Factory reset by 5 quick power cycles | yes |
 | Relay board polarity (relay8-pico) | active low |
 | Ghostlight's own boards (`esp-node-2rdm`, `ghostlight-rev1`) | dropped (done, Stage 1) |
-| "Not affiliated" line | removed: Ghostlight is Will's own project |
-| Configurator on Will's GitHub page | yes, after Stage 2; flasher after Stage 1 |
+| "Not affiliated" line | removed: Ghostlight is the owner's own project |
+| Configurator on the DefeatedWarrior GitHub page | yes, after Stage 2; flasher after Stage 1 |
 | Modular inputs and outputs | yes: "so I can do analogue outs or whatever else I need" (see below) |
 | What "inputs" means | physical inputs: buttons, sensors, analogue in (input drivers), not more data protocols |
 
-### Strip-down (Will, 29 November 2026, after the first flash)
+### Strip-down (29 November 2026, after the first flash)
 
 "A lot of the stuff that's in Ghostlight Node is Ghostlight Node stuff, and I
 don't need it in Ghost Relay. It needs to be more simple." Ghost Relay is a
@@ -79,7 +81,7 @@ drivers) out.
 | DMX output (network → DMX out, Ghostlight's node job) | removed on every board: ports are off, DMX input or RDM responder |
 | Scenes, DMX tools, DMX tester mode, channel rules, signal check / other nodes | removed |
 | RDM controller ("RDM finder") | removed |
-| RDM over Art-Net | Will chose to keep it, but the bridge only reaches fixtures through RDM controller ports, which no longer exist, so it is removed. The unit itself answering ArtTod / ArtRdm is a later feature. |
+| RDM over Art-Net | The owner chose to keep it, but the bridge only reaches fixtures through RDM controller ports, which no longer exist, so it is removed. The unit itself answering ArtTod / ArtRdm is a later feature. |
 | Output universes | one: Art-Net and sACN universe, start address, wired against network |
 | Web page | one simple page: universe and DMX address at the top, the relays (state, test, name), switching settings folded away; then network and system |
 
@@ -123,14 +125,14 @@ host-tested, nothing on hardware):
   `/api/outputs` every second. The upload refuses files named factory, full
   or merged and asks for the `-ota.bin`. `tools/ui_mock.py` fakes the slim
   API.
-- **Status LED brightness** (Will, 29 November 2026): `node_info.led_brightness`
+- **Status LED brightness** (29 November 2026): `node_info.led_brightness`
   0 (off) to 100 %, default 100. `led_manager_set_brightness()` scales every
   colour on a square curve (50 % looks about half) and never rounds a lit
   colour to black; applied before the LED starts and on every apply. A
   slider in System → Unit saves on release. Identify always blinks at full
   brightness (`led_manager_set_custom_full()`), so a dimmed unit can still
   be found.
-- **Art-Net senders on one computer** (Will's relays toggled with two
+- **Art-Net senders on one computer** (the owner's relays toggled with two
   programs on one laptop): the merge engine told Art-Net sources apart by
   IP address only, so two programs were one source whose levels flipped
   every packet. `merge_input_t.sender` (UDP source port << 8 | ArtDmx
@@ -144,7 +146,7 @@ host-tested, nothing on hardware):
 
 ## Modular inputs and outputs
 
-Will asked for inputs and outputs to be modules, not relay-only code, so an
+The owner asked for inputs and outputs to be modules, not relay-only code, so an
 analogue output (PWM, 0-10 V, a DAC) or another kind of hardware is a new
 driver, not a rewrite. This brings the brief's Stage 4 plugin kinds (input,
 output, publisher) forward into Stage 1's core: Stage 1 builds the interfaces
