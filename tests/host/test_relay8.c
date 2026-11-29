@@ -13,6 +13,16 @@ static void reset(void);
 
 static config_t *cfg;
 
+/* config_update_problem() on a JSON text: true if the update is refused.
+ * Frees the parsed document (LeakSanitizer on the Linux CI). */
+static bool refused(const char *json)
+{
+    cJSON *doc = cJSON_Parse(json);
+    bool bad = config_update_problem(doc) != NULL;
+    cJSON_Delete(doc);
+    return bad;
+}
+
 static void reset(void)
 {
     host_fakes_reset();
@@ -45,7 +55,7 @@ static void test_defaults(void)
 
 static void test_port_never_transmits(void)
 {
-    CHECK(config_update_problem(cJSON_Parse("{\"port1\":{\"mode\":1}}")) != NULL);   /* web API: refused */
+    CHECK(refused("{\"port1\":{\"mode\":1}}"));   /* web API: refused */
     CHECK_EQ(config_from_json("{\"port1\":{\"mode\":2}}"), ESP_OK);
     CHECK_EQ(cfg->ports[0].mode, DMX_MODE_INPUT);
     /* a sending mode becomes the board's default, the RDM responder */
@@ -68,7 +78,7 @@ static void test_outputs_json_round_trip(void)
         "\"channels\":[{\"name\":\"Smoke\",\"on_level\":200,\"off_level\":50,\"min_ms\":1000,\"loss\":\"stay\"},"
         "{\"loss\":\"on\"}],"
         "\"universe\":{\"artnet\":17,\"sacn\":42,\"from\":\"wired\",\"precedence\":\"network\",\"merge_mode\":1}}}";
-    CHECK(config_update_problem(cJSON_Parse(doc)) == NULL);
+    CHECK(!refused(doc));
     CHECK_EQ(config_from_json(doc), ESP_OK);
     CHECK_EQ(cfg->outputs.engine.surge_ms, 250);
     CHECK_EQ(cfg->outputs.patch.mode, OUTPUT_PATCH_CUSTOM);
@@ -114,12 +124,12 @@ static void test_outputs_stage1_file(void)
 
 static void test_outputs_refused(void)
 {
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"channels\":[{\"on_level\":100,\"off_level\":100}]}}")) != NULL);
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"channels\":[{\"off_level\":200}]}}")) != NULL);  /* above on 128 */
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"channels\":[{\"loss\":\"explode\"}]}}")) != NULL);
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"universe\":{\"from\":\"air\"}}}")) != NULL);
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"universe\":{\"precedence\":\"loudest\"}}}")) != NULL);
-    CHECK(config_update_problem(cJSON_Parse("{\"outputs\":{\"universe\":{\"merge_mode\":3}}}")) != NULL);
+    CHECK(refused("{\"outputs\":{\"channels\":[{\"on_level\":100,\"off_level\":100}]}}"));
+    CHECK(refused("{\"outputs\":{\"channels\":[{\"off_level\":200}]}}"));  /* above on 128 */
+    CHECK(refused("{\"outputs\":{\"channels\":[{\"loss\":\"explode\"}]}}"));
+    CHECK(refused("{\"outputs\":{\"universe\":{\"from\":\"air\"}}}"));
+    CHECK(refused("{\"outputs\":{\"universe\":{\"precedence\":\"loudest\"}}}"));
+    CHECK(refused("{\"outputs\":{\"universe\":{\"merge_mode\":3}}}"));
 }
 
 static void test_outputs_clamped(void)
