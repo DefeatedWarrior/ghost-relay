@@ -1,4 +1,5 @@
 # ESP32-S3 DevKitC-1 with 2 RS-485 transceivers, Wi-Fi only (no W5500).
+# release: no (no relays yet: comes back with Stage 2)
 # 8 MB flash is the smallest DevKitC-1 module, so this fits all of them;
 # PSRAM is left off so N8 boards boot too.
 # (applied on top of the top-level sdkconfig.defaults by tools/build.sh)

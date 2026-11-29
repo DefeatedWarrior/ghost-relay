@@ -21,7 +21,9 @@
         Fails if a file it lists is not in dist/.
 
 The board list always comes from boards/*/sdkconfig.defaults, so a new board
-folder is picked up without editing anything here.
+folder is picked up without editing anything here. A board whose
+sdkconfig.defaults has the line "# release: no" is built by CI but left out
+of releases (and so of the flasher).
 """
 
 import argparse
@@ -61,9 +63,13 @@ def read_board(board):
     path = os.path.join(ROOT, "boards", board, "sdkconfig.defaults")
     target = None
     description = ""
+    release = True
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
+            if re.match(r"^#\s*release:\s*no\b", line):
+                release = False
+                continue
             if not description and line.startswith("#"):
                 description = line.lstrip("#").strip()
             m = re.match(r'^CONFIG_IDF_TARGET="([^"]+)"', line)
@@ -78,6 +84,7 @@ def read_board(board):
         "target": target,
         "chip_family": CHIP_FAMILIES[target],
         "description": description,
+        "release": release,
     }
 
 
@@ -97,7 +104,9 @@ def file_name(board, version, kind):
 
 
 def cmd_matrix(_args):
-    rows = [{k: b[k] for k in ("board", "target", "chip_family")} for b in boards()]
+    rows = [{k: b[k] for k in ("board", "target", "chip_family")} for b in boards() if b["release"]]
+    if not rows:
+        fail('every board says "# release: no"')
     print(json.dumps(rows))
 
 
@@ -136,6 +145,8 @@ def cmd_images(args):
 def cmd_flasher(args):
     index = []
     for b in boards():
+        if not b["release"]:
+            continue
         row = {
             "board": b["board"],
             "chip_family": b["chip_family"],

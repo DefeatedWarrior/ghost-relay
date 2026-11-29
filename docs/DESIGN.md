@@ -291,6 +291,16 @@ pins while Wi-Fi is on.
   `test_artnet` uses one Art-Net port and `test_merge` configures both merge
   slots in `reset()`.
 
+## First release: 1.0.0-beta.1 (29 November 2026)
+
+- `PROJECT_VER` 1.0.0-beta.1, tag `v1.0.0-beta.1`: a GitHub pre-release,
+  which the flasher's sync workflow picks up. v1.0.0 follows once the
+  bench checklist passes on the unit.
+- Only `relay8-pico` is released. `# release: no` in a board's
+  `sdkconfig.defaults` keeps it out of releases and the flasher;
+  `esp32-devkitc` and `esp32s3-devkitc` have it until they get relays
+  (Stage 2). CI still builds them.
+
 ## Source timeout (29 November 2026, after a bench log)
 
 Two Art-Net programs on one computer, over Wi-Fi: each repeated unchanged

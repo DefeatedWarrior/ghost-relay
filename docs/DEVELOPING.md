@@ -524,7 +524,9 @@ the normal log, which keeps working.
    `.github/workflows/build.yml`. The release workflow and the browser
    flasher find the new folder on their own. The flasher lists the board with
    the first comment line of its `sdkconfig.defaults`, so make that line say
-   what the board is.
+   what the board is. A line `# release: no` keeps a board out of releases
+   and the flasher (CI still builds it): `esp32-devkitc` and
+   `esp32s3-devkitc` have it, because they have no relays yet.
 
 Pin notes:
 
@@ -647,7 +649,8 @@ a tag that starts with `v`.
    A tag with a `-` in it, such as `v0.2.0-rc1`, becomes a pre-release
    (with `PROJECT_VER "0.2.0-rc1"`).
 
-For every folder under `boards/`, the workflow builds the board with
+For every folder under `boards/` (except those marked `# release: no`), the
+workflow builds the board with
 `tools/build.sh <board>` in ESP-IDF v5.2.6 and makes two files:
 
 | File | What it is |
