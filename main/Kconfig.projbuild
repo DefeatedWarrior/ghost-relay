@@ -55,38 +55,9 @@ menu "Ghost Relay"
             bool "RDM"
             default y
             help
-                RDM controller and responder port modes, fixture discovery,
-                the RDM tab in the web UI and RDM over Art-Net (ArtTod/ArtRdm).
-                Without it ports are plain DMX outputs and inputs.
-
-        config NODE_SCENES
-            bool "Scenes"
-            default y
-            help
-                Record and play back scenes, the failsafe scene (shown when
-                the network data stops) and the power-on scene.
-
-        config NODE_DMX_TOOLS
-            bool "DMX tools"
-            default y
-            help
-                Test patterns and the loopback self-test in the web UI. The
-                input analyser on the dashboard is always included.
-
-        config NODE_TESTER
-            bool "DMX tester mode"
-            depends on NODE_DMX_TOOLS
-            default y
-            help
-                A switch in the web UI (kept across restarts) that turns the
-                node into a DMX tester. It then stops being an Art-Net / sACN
-                node: nothing is received from or sent to the network, and
-                the network stays up only for the web UI. Each port gets one
-                job: send (levels, test patterns, output timing), receive
-                (live levels, refresh rate, slots, break/MAB, errors, frame
-                jitter, flicker watch, signal-loss alarms) or RDM
-                (discovery, identify, addressing). A cable from one port to
-                another runs the loopback test.
+                The RDM responder port mode: RDM controllers on the DMX line
+                see the unit and can set its start address. Without it a
+                port is a plain DMX input.
 
         config NODE_WEB_LOG
             bool "Web log"

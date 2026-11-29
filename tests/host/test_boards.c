@@ -89,14 +89,12 @@ static void test_relay8_pico(void)
     for (int i = 0; i < 8; i++) CHECK_EQ(h->output[0].pin[i], want[i]);
     CHECK(!h->eth.fitted);
     /* the passive-thru port never sends DMX frames */
-    CHECK(!board_port_can_output(1));
     CHECK(board_port_mode_allowed(1, BOARD_MODE_RDM_RESPONDER));
     CHECK(board_port_mode_allowed(1, BOARD_MODE_INPUT));
     CHECK(board_port_mode_allowed(1, BOARD_MODE_DISABLED));
     CHECK(!board_port_mode_allowed(1, BOARD_MODE_OUTPUT));
     CHECK(!board_port_mode_allowed(1, BOARD_MODE_RDM_MASTER));
     CHECK_EQ(h->dmx[0].default_mode, BOARD_MODE_RDM_RESPONDER);
-    CHECK_EQ(h->dmx[0].default_send_to, BOARD_SEND_TO_NONE);
     /* PICO-D4 flash pins, not the WROOM's */
     CHECK(h->reserved & BOARD_PIN(16));
     CHECK(h->reserved & BOARD_PIN(17));
@@ -108,10 +106,14 @@ static void test_relay8_pico(void)
 static void test_devkitc(void)
 {
     CHECK_EQ(board_output_count(), 0);
-    CHECK(board_port_can_output(1));
-    CHECK(board_port_can_output(2));
-    CHECK(!board_port_can_output(3));
-    CHECK_EQ(board_hw()->dmx[0].default_mode, BOARD_MODE_OUTPUT);
+    /* Ghost Relay never sends DMX, whatever the board file allows */
+    for (int p = 1; p <= 2; p++) {
+        CHECK(!board_port_mode_allowed(p, BOARD_MODE_OUTPUT));
+        CHECK(!board_port_mode_allowed(p, BOARD_MODE_RDM_MASTER));
+        CHECK(board_port_mode_allowed(p, BOARD_MODE_INPUT));
+    }
+    CHECK(!board_port_mode_allowed(3, BOARD_MODE_INPUT));
+    CHECK_EQ(board_hw()->dmx[0].default_mode, BOARD_MODE_RDM_RESPONDER);
 }
 #endif
 

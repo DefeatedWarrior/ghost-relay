@@ -20,7 +20,6 @@ static const int8_t k_bias[BOARD_DMX_PORTS]  = BOARD_DMX_BIAS_GPIO;
 static const int8_t k_led[BOARD_DMX_PORTS]   = BOARD_PORT_LED_GPIO;
 static const uint8_t k_modes[BOARD_DMX_PORTS] = BOARD_DMX_MODES;
 static const uint8_t k_mode0[BOARD_DMX_PORTS] = BOARD_DMX_DEFAULT_MODE;
-static const uint8_t k_send0[BOARD_DMX_PORTS] = BOARD_DMX_DEFAULT_SEND_TO;
 static const int8_t k_relay_pins[] = BOARD_RELAY_GPIO_LIST;
 
 _Static_assert(BOARD_RELAY_COUNT == 0 ||
@@ -45,10 +44,9 @@ static void fill(void)
         d->dir = k_dir[i];
         d->bias = k_bias[i];
         d->led = k_led[i];
-        d->modes = k_modes[i];
-        /* a default the port may not run falls back to the first allowed one */
-        d->default_mode = (k_modes[i] & BOARD_MODE_BIT(k_mode0[i])) ? k_mode0[i] : BOARD_MODE_DISABLED;
-        d->default_send_to = k_send0[i];
+        d->modes = k_modes[i] & BOARD_MODES_RECEIVE;   /* never DMX output */
+        /* a default the port may not run falls back to disabled */
+        d->default_mode = (d->modes & BOARD_MODE_BIT(k_mode0[i])) ? k_mode0[i] : BOARD_MODE_DISABLED;
     }
     if (BOARD_RELAY_DRIVER != BOARD_RELAY_NONE && BOARD_RELAY_COUNT > 0) {
         board_output_group_t *g = &h->output[h->output_group_count++];
@@ -101,12 +99,6 @@ bool board_port_mode_allowed(int port, int mode)
         return false;
     }
     return (h->dmx[port - 1].modes & BOARD_MODE_BIT(mode)) != 0;
-}
-
-bool board_port_can_output(int port)
-{
-    return board_port_mode_allowed(port, BOARD_MODE_OUTPUT) ||
-           board_port_mode_allowed(port, BOARD_MODE_RDM_MASTER);
 }
 
 // ============================================================================

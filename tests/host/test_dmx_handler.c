@@ -1,7 +1,7 @@
-/* dmx_handler.c on the host: RDM discovery, the raw RDM relay, saving and
- * driver installs, against fake fixtures. esp_dmx is faked here (its own
- * tests are test_dmx_rdm.c and test_dmx_rx.c). Includes the .c to run its
- * tasks by hand. */
+/* dmx_handler.c on the host: driver installs, stopping a port, the input
+ * task (frames, signal loss, RDM identify, saving what RDM set) and the
+ * modes it refuses. esp_dmx is faked here (its own tests are test_dmx_rdm.c
+ * and test_dmx_rx.c). Includes the .c to run its input task by hand. */
 #include "dmx_handler.c"
 
 static void reset(void);
@@ -9,15 +9,13 @@ static void reset(void);
 #include "test.h"
 
 #define P1 (&s_dmx.ports[0])
-#define FX_MAX (DMX_MAX_DEVICES + 12)
 
 int host_log_enabled;
 
 /* ---- FreeRTOS: one task, and the others run as they are created -------- */
 
 static int64_t T;
-static int s_core, s_deadlocks, s_blocked_holding_bus, s_create_fail;
-static void (*s_on_delay)(void);
+static int s_core, s_deadlocks, s_create_fail;
 static void (*s_on_timeout)(void);     /* a timed wait on a semaphore ran out */
 
 int64_t esp_timer_get_time(void) { return T; }
@@ -51,24 +49,13 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s)
     return pdTRUE;
 }
 
-EventGroupHandle_t xEventGroupCreate(void) { return calloc(1, sizeof(EventBits_t)); }
-void vEventGroupDelete(EventGroupHandle_t e) { free(e); }
-EventBits_t xEventGroupSetBits(EventGroupHandle_t e, EventBits_t b) { return *(EventBits_t *)e |= b; }
-EventBits_t xEventGroupClearBits(EventGroupHandle_t e, EventBits_t b) { return *(EventBits_t *)e &= ~b; }
-EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, EventBits_t b, BaseType_t c, BaseType_t a,
-                                TickType_t w)
-{
-    (void)b; (void)c; (void)a; (void)w;
-    return *(EventBits_t *)e;
-}
-
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
                                    int priority, TaskHandle_t *out, int core)
 {
     (void)stack; (void)priority;
     if (s_create_fail && !strncmp(name, "dmx_install", 11)) return pdFALSE;
     if (out) *out = arg;
-    if (fn == output_task || fn == input_task) return pdPASS;   /* the test runs those */
+    if (fn == input_task) return pdPASS;   /* the test runs it */
     int was = s_core;
     s_core = core;
     fn(arg);
@@ -76,24 +63,24 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t
     return pdPASS;
 }
 
-void vTaskDelay(TickType_t ticks)
-{
-    if (s_dmx.initialized && P1->is_active && *(int *)P1->bus == 0) s_blocked_holding_bus++;
-    T += (int64_t)ticks * 1000;
-    if (s_on_delay) s_on_delay();
-}
+void vTaskDelay(TickType_t ticks) { T += (int64_t)ticks * 1000; }
 
 int gpio_reset_pin(int p) { (void)p; return 0; }
 int gpio_set_direction(int p, int m) { (void)p; (void)m; return 0; }
 int gpio_set_level(int p, uint32_t v) { (void)p; (void)v; return 0; }
-esp_err_t board_gpio_isr_service(void) { return ESP_OK; }
 
 /* ---- esp_dmx ----------------------------------------------------------- */
 
 static struct {
     bool installed[4];
     int install_core, installs, install_fail, delete_refuse;
-    int staged, commits, commit_after_delete, rx_left;
+    int staged, commits, commit_after_delete;
+    int rx_left;            /* frames still to arrive */
+    int silent_left;        /* then this many empty polls (then the task stops) */
+    bool rdm;               /* the frames are RDM requests */
+    bool identify;          /* what the responder's IDENTIFY_DEVICE says */
+    int responses;
+    uint8_t level;          /* slot 1 of every level frame */
 } drv;
 
 bool dmx_driver_install(dmx_port_t n, const dmx_config_t *c, const dmx_personality_t *p, int count)
@@ -120,11 +107,6 @@ static uint16_t s_start_address[4] = {1, 1, 1, 1};
 uint16_t dmx_get_start_address(dmx_port_t n) { return s_start_address[n]; }
 bool dmx_set_start_address(dmx_port_t n, uint16_t a) { s_start_address[n] = a; return true; }
 bool dmx_set_pin(dmx_port_t n, int tx, int rx, int en) { (void)n; (void)tx; (void)rx; (void)en; return true; }
-uint32_t dmx_set_break_len(dmx_port_t n, uint32_t v) { (void)n; return v; }
-uint32_t dmx_set_mab_len(dmx_port_t n, uint32_t v) { (void)n; return v; }
-bool dmx_sniffer_enable(dmx_port_t n, int pin) { (void)n; (void)pin; return true; }
-bool dmx_sniffer_disable(dmx_port_t n) { (void)n; return true; }
-bool dmx_sniffer_get_data(dmx_port_t n, dmx_metadata_t *m) { (void)n; (void)m; return false; }
 rdm_pid_t dmx_parameter_commit(dmx_port_t n)
 {
     if (!drv.installed[n]) drv.commit_after_delete++;
@@ -139,533 +121,80 @@ const rdm_uid_t *rdm_uid_get(dmx_port_t n)
     (void)n;
     return &me;
 }
-bool rdm_send_response(dmx_port_t n) { (void)n; return true; }
-size_t rdm_get_identify_device(dmx_port_t n, bool *i) { (void)n; *i = false; return 1; }
+bool rdm_send_response(dmx_port_t n) { (void)n; drv.responses++; return true; }
+size_t rdm_get_identify_device(dmx_port_t n, bool *i) { (void)n; *i = drv.identify; return 1; }
 
-/* the raw relay's line */
-static struct { uint8_t sent[DMX_FRAME_SIZE], reply[300]; size_t sent_len, reply_len; TickType_t wait; int sends; } raw;
+static uint32_t s_seq;      /* the driver's number of the last saved level frame */
 
-bool dmx_wait_sent(dmx_port_t n, TickType_t w) { (void)n; (void)w; return true; }
-size_t dmx_write(dmx_port_t n, const void *s, size_t len)
-{
-    (void)n;
-    if (len > sizeof(raw.sent)) return 0;
-    memcpy(raw.sent, s, len);
-    raw.sent_len = len;
-    return len;
-}
-size_t dmx_send_num(dmx_port_t n, size_t len) { (void)n; raw.sends++; return len; }
 size_t dmx_receive(dmx_port_t n, dmx_packet_t *pkt, TickType_t w)
 {
     (void)n;
-    raw.wait = w;
-    if (drv.rx_left) {                  /* DMX that never stops arriving */
-        if (--drv.rx_left == 0) P1->run = false;
+    if (drv.rx_left) {                  /* a packet every 23 ms */
+        drv.rx_left--;
         T += 23000;
-        *pkt = (dmx_packet_t){.err = DMX_OK, .sc = 0, .size = DMX_FRAME_SIZE};
+        if (!drv.rdm) s_seq++;          /* a level frame the interrupt saved */
+        *pkt = (dmx_packet_t){.err = DMX_OK, .sc = drv.rdm ? 0xCC : 0, .size = DMX_FRAME_SIZE,
+                              .is_rdm = drv.rdm};
+        if (drv.rx_left == 0 && drv.silent_left == 0) P1->run = false;
         return DMX_FRAME_SIZE;
     }
-    if (pkt) *pkt = (dmx_packet_t){.err = raw.reply_len ? DMX_OK : DMX_ERR_TIMEOUT, .size = raw.reply_len};
-    return raw.reply_len;
-}
-size_t dmx_read(dmx_port_t n, void *d, size_t len)
-{
-    (void)n;
-    memcpy(d, raw.reply, len);
-    return len;
+    T += (int64_t)w * 1000;             /* nothing on the line */
+    if (drv.silent_left == 0 || --drv.silent_left == 0) P1->run = false;
+    *pkt = (dmx_packet_t){.err = DMX_ERR_TIMEOUT};
+    return 0;
 }
 size_t dmx_read_received(dmx_port_t n, void *d, size_t len, uint32_t *seq)
 {
     (void)n;
     memset(d, 0, len);
-    *seq = (uint32_t)(T / 23000) + 1;
-    return len;
+    ((uint8_t *)d)[1] = drv.level;
+    *seq = s_seq;
+    return s_seq ? len : 0;
 }
 
-/* fake fixtures */
-static struct {
-    rdm_uid_t u;
-    bool muted, cut;
-    int drop;           /* mute replies still to lose */
-    int busy;           /* ACK_TIMERs still to send */
-    int timer_ms;
-    int lose;           /* replies to GETs still to lose */
-    int addr;           /* the DMX start address it has */
-    bool keeps_addr;    /* ignores a new one */
-} fx[FX_MAX];
-static int s_nf, s_lookups;
-static const char LABEL32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+/* ---- callbacks ----------------------------------------------------------- */
 
-static uint64_t U(rdm_uid_t u) { return (uint64_t)u.man_id << 32 | u.dev_id; }
-static int fixture(const rdm_uid_t *u)
-{
-    for (int i = 0; i < s_nf; i++) {
-        if (U(fx[i].u) == U(*u) && !fx[i].cut) return i;
-    }
-    return -1;
-}
+static struct { int frames, losses, idents; uint8_t first; bool ident; size_t size; } cb;
 
-bool rdm_send_disc_mute(dmx_port_t n, const rdm_uid_t *u, rdm_disc_mute_t *m, rdm_ack_t *ack)
+static void on_rx(uint8_t port, const uint8_t *data, size_t size, void *ud)
 {
-    (void)n; (void)m;
-    int i = fixture(u);
-    if (i < 0) return false;
-    fx[i].muted = true;
-    if (fx[i].drop) {
-        fx[i].drop--;
-        return false;
-    }
-    ack->type = RDM_RESPONSE_TYPE_ACK;
-    ack->src_uid = *u;
-    return true;
+    (void)port; (void)ud;
+    cb.frames++;
+    cb.first = data[0];
+    cb.size = size;
 }
-bool rdm_send_disc_un_mute(dmx_port_t n, const rdm_uid_t *u, rdm_disc_mute_t *m, rdm_ack_t *ack)
-{
-    (void)n; (void)u; (void)m; (void)ack;
-    for (int i = 0; i < s_nf; i++) {
-        if (!fx[i].cut) fx[i].muted = false;
-    }
-    return true;
-}
-bool rdm_send_disc_unique_branch(dmx_port_t n, const rdm_disc_unique_branch_t *b, rdm_ack_t *ack)
-{
-    (void)n;
-    int c = 0;
-    for (int i = 0; i < s_nf; i++) {
-        if (fx[i].cut || fx[i].muted || U(fx[i].u) < U(b->lower_bound) || U(fx[i].u) > U(b->upper_bound))
-            continue;
-        c++;
-        ack->src_uid = fx[i].u;
-    }
-    ack->type = c == 0 ? RDM_RESPONSE_TYPE_NONE : c == 1 ? RDM_RESPONSE_TYPE_ACK : RDM_RESPONSE_TYPE_INVALID;
-    return c == 1;
-}
-
-static bool answer(const rdm_uid_t *u, rdm_ack_t *ack)
-{
-    int i = fixture(u);
-    s_lookups++;
-    if (i < 0) return false;
-    if (fx[i].lose) {
-        fx[i].lose--;
-        return false;
-    }
-    ack->src_uid = *u;
-    if (fx[i].busy) {
-        fx[i].busy--;
-        ack->type = RDM_RESPONSE_TYPE_ACK_TIMER;
-        ack->timer = (TickType_t)fx[i].timer_ms;
-        return false;
-    }
-    ack->type = RDM_RESPONSE_TYPE_ACK;
-    return true;
-}
-/* bounded as the driver's codec is: the null needs room too */
-static void put_label(char *d, size_t size)
-{
-    size_t n = size - 1 < 32 ? size - 1 : 32;
-    memcpy(d, LABEL32, n);
-    d[n] = '\0';
-}
-size_t rdm_send_get_device_info(dmx_port_t n, const rdm_uid_t *u, rdm_sub_device_t s,
-                                rdm_device_info_t *d, rdm_ack_t *ack)
-{
-    (void)n; (void)s;
-    if (!answer(u, ack)) return 0;
-    d->dmx_start_address = 101;
-    d->footprint = 16;
-    return 19;
-}
-size_t rdm_send_request(dmx_port_t n, const rdm_request_t *r, const char *f, void *pd, size_t size,
-                        rdm_ack_t *ack)
-{
-    (void)n; (void)f;
-    if (!answer(r->dest_uid, ack)) return 0;
-    if (pd && size) put_label(pd, size);
-    return 32;
-}
-size_t rdm_send_get_software_version_label(dmx_port_t n, const rdm_uid_t *u, rdm_sub_device_t s,
-                                           char *d, size_t size, rdm_ack_t *ack)
-{
-    (void)n; (void)s;
-    if (!answer(u, ack)) return 0;
-    put_label(d, size);
-    return 32;
-}
-bool rdm_send_set_dmx_start_address(dmx_port_t n, const rdm_uid_t *u, rdm_sub_device_t s,
-                                    const uint16_t a, rdm_ack_t *ack)
-{
-    (void)n; (void)s;
-    for (int i = 0; i < s_nf; i++) {
-        if (!fx[i].cut && !fx[i].keeps_addr && rdm_uid_is_target(&fx[i].u, u)) fx[i].addr = a;
-    }
-    return answer(u, ack);      /* a broadcast finds no one to answer */
-}
-size_t rdm_send_get_dmx_start_address(dmx_port_t n, const rdm_uid_t *u, rdm_sub_device_t s,
-                                      uint16_t *a, rdm_ack_t *ack)
-{
-    (void)n; (void)s;
-    if (!answer(u, ack)) return 0;
-    *a = (uint16_t)fx[fixture(u)].addr;
-    return 2;
-}
+static void on_loss(uint8_t port, void *ud) { (void)port; (void)ud; cb.losses++; }
+static void on_ident(uint8_t port, bool on, void *ud) { (void)port; (void)ud; cb.idents++; cb.ident = on; }
 
 /* ---- helpers ----------------------------------------------------------- */
 
-static void configure(dmx_mode_t mode)
+static esp_err_t configure(dmx_mode_t mode)
 {
-    port_config_t c = {.mode = mode, .rdm_enabled = true, .out_rate_hz = CONFIG_DMX_RATE_DEFAULT,
-                       .break_us = CONFIG_DMX_BREAK_DEFAULT, .mab_us = CONFIG_DMX_MAB_DEFAULT,
-                       .out_slots = CONFIG_DMX_SLOTS_MAX};
-    xSemaphoreGive(P1->out_done);       /* the task we don't run */
-    xSemaphoreGive(P1->in_done);
-    dmx_handler_configure_port(1, &c);
+    port_config_t c = {.mode = mode};
+    xSemaphoreGive(P1->in_done);        /* the task we don't run */
+    return dmx_handler_configure_port(1, &c);
 }
 
 static void reset(void)
 {
     if (s_dmx.initialized) {
-        for (int i = 0; i < DMX_PORT_MAX; i++) {
-            xSemaphoreGive(s_dmx.ports[i].out_done);
-            xSemaphoreGive(s_dmx.ports[i].in_done);
-        }
+        for (int i = 0; i < DMX_PORT_MAX; i++) xSemaphoreGive(s_dmx.ports[i].in_done);
         drv.delete_refuse = 0;
         dmx_handler_deinit();
     }
     memset(&drv, 0, sizeof(drv));
-    memset(&raw, 0, sizeof(raw));
-    memset(fx, 0, sizeof(fx));
-    s_nf = s_lookups = s_deadlocks = s_blocked_holding_bus = s_create_fail = 0;
-    s_on_delay = NULL;
+    memset(&cb, 0, sizeof(cb));
+    s_deadlocks = s_create_fail = 0;
     s_on_timeout = NULL;
     s_core = BOARD_CORE_NET;
+    s_seq = 0;
     T = 1000000;
     dmx_handler_init();
-    configure(DMX_MODE_RDM_MASTER);
+    dmx_handler_register_rx_callback(1, on_rx, NULL);
+    dmx_handler_register_loss_callback(1, on_loss, NULL);
+    dmx_handler_register_identify_callback(1, on_ident, NULL);
+    configure(DMX_MODE_RDM_RESPONDER);
     dmx_handler_start_port(1);
-}
-
-static void fixtures(int n)
-{
-    s_nf = n;
-    for (int i = 0; i < n; i++) fx[i].u = (rdm_uid_t){0x4C44, 0x1000u + (uint32_t)i * 7919u};
-}
-static void full(void) { dmx_handler_rdm_discover(1); }
-static void background(int passes)
-{
-    while (passes--) dmx_handler_rdm_discover_mode(1, DMX_DISC_INCREMENTAL);
-}
-static int listed(void)
-{
-    rdm_uid_t u[FX_MAX];
-    return (int)dmx_handler_get_rdm_uids(1, u, FX_MAX);
-}
-static bool is_listed(int i)
-{
-    rdm_uid_t u[FX_MAX];
-    size_t n = dmx_handler_get_rdm_uids(1, u, FX_MAX);
-    for (size_t k = 0; k < n; k++) {
-        if (U(u[k]) == U(fx[i].u)) return true;
-    }
-    return false;
-}
-
-/* ---- discovery --------------------------------------------------------- */
-
-static void test_discovery_full(void)
-{
-    fixtures(6);
-    full();
-    CHECK_EQ(listed(), 6);
-    CHECK(dmx_handler_rdm_tod_valid(1));
-    background(120);
-    CHECK_EQ(listed(), 6);
-    CHECK_EQ(s_deadlocks, 0);
-}
-
-static void test_discovery_lost_mute_replies(void)
-{
-    fixtures(6);
-    full();
-    fx[2].drop = 3;                 /* all three tries */
-    background(1);
-    CHECK_EQ(listed(), 6);          /* one miss is no loss */
-    background(120);
-    CHECK_EQ(listed(), 6);
-}
-
-static void test_discovery_cable_out_for_a_moment(void)
-{
-    fixtures(6);
-    full();
-    for (int i = 2; i < 6; i++) fx[i].cut = true;
-    background(1);
-    CHECK_EQ(listed(), 6);
-    for (int i = 2; i < 6; i++) fx[i].cut = false;
-    background(1);
-    CHECK_EQ(listed(), 6);
-}
-
-static void test_discovery_gone_then_back(void)
-{
-    fixtures(6);
-    full();
-    fx[4].cut = true;
-    background(1);
-    CHECK(is_listed(4));
-    background(1);
-    CHECK(!is_listed(4));
-    CHECK_EQ(listed(), 5);
-    fx[4].cut = false;              /* still muted, as it was never powered off */
-    background(1);
-    CHECK(is_listed(4));
-    CHECK_EQ(listed(), 6);
-}
-
-static void test_discovery_misses_in_a_row(void)
-{
-    fixtures(3);
-    full();
-    for (int i = 0; i < 5; i++) {   /* every other pass missed */
-        fx[1].cut = true;
-        background(1);
-        fx[1].cut = false;
-        background(1);
-        CHECK_EQ(listed(), 3);
-    }
-}
-
-static void test_discovery_all_gone(void)
-{
-    fixtures(4);
-    full();
-    for (int i = 0; i < 4; i++) fx[i].cut = true;
-    background(2);
-    CHECK_EQ(listed(), 0);
-    CHECK(dmx_handler_rdm_tod_valid(1));
-    rdm_device_t d[4];
-    size_t n = 4;
-    CHECK_EQ(dmx_handler_get_rdm_devices(1, d, &n), ESP_OK);
-    CHECK_EQ(n, 0);
-}
-
-static void test_discovery_forty(void)
-{
-    fixtures(40);
-    full();
-    CHECK_EQ(listed(), 40);
-    background(5);
-    CHECK_EQ(listed(), 40);
-}
-
-static void test_discovery_full_list(void)
-{
-    fixtures(DMX_MAX_DEVICES + 10);
-    full();
-    CHECK_EQ(listed(), DMX_MAX_DEVICES);
-    dmx_port_status_t st;
-    CHECK_EQ(dmx_handler_get_port_status(1, &st), ESP_OK);
-    CHECK(st.rdm_list_full);
-    background(3);
-    CHECK_EQ(listed(), DMX_MAX_DEVICES);
-    for (int i = 0; i < 20; i++) fx[i].cut = true;      /* room comes free */
-    background(3);
-    CHECK_EQ(listed(), DMX_MAX_DEVICES - 10);
-    dmx_handler_get_port_status(1, &st);
-    CHECK(!st.rdm_list_full);
-}
-
-static void test_discovery_flush(void)
-{
-    fixtures(5);
-    full();
-    s_nf = 2;
-    dmx_handler_rdm_discover_mode(1, DMX_DISC_FLUSH);
-    CHECK_EQ(listed(), 2);
-}
-
-static void test_discovery_random_faults(void)
-{
-    srand(7);
-    fixtures(24);
-    full();
-    for (int round = 0; round < 2000; round++) {
-        for (int i = 0; i < s_nf; i++) {
-            fx[i].cut = rand() % 7 == 0;
-            fx[i].drop = rand() % 11 == 0 ? rand() % 5 : 0;
-        }
-        background(1 + rand() % 3);
-        for (int i = 0; i < s_nf; i++) {
-            fx[i].cut = false;
-            fx[i].drop = 0;
-        }
-        background(1);              /* one clean pass and everything is there */
-        CHECK_EQ(listed(), s_nf);
-        for (int i = 0; i < s_nf; i++) CHECK(is_listed(i));
-    }
-    CHECK_EQ(s_deadlocks, 0);
-}
-
-static void test_discovery_labels_whole(void)
-{
-    fixtures(1);
-    full();
-    rdm_device_t d;
-    size_t n = 1;
-    CHECK_EQ(dmx_handler_get_rdm_devices(1, &d, &n), ESP_OK);
-    CHECK_STR(d.manufacturer_label, LABEL32);
-    CHECK_STR(d.device_label, LABEL32);
-    CHECK_STR(d.software_label, LABEL32);
-}
-
-static void test_discovery_ack_timer(void)
-{
-    fixtures(1);
-    fx[0].busy = 1;
-    fx[0].timer_ms = 200;
-    int64_t t0 = T;
-    full();
-    rdm_device_t d;
-    size_t n = 1;
-    dmx_handler_get_rdm_devices(1, &d, &n);
-    CHECK_EQ(d.dmx_start_address, 101);
-    CHECK(T - t0 >= 200000);
-    CHECK_EQ(s_blocked_holding_bus, 0);
-}
-
-static void test_discovery_ack_timer_bounded(void)
-{
-    fixtures(1);
-    fx[0].busy = 1000000;
-    fx[0].timer_ms = 0;             /* "now", for ever */
-    int64_t t0 = T;
-    full();
-    CHECK(T - t0 <= 1100000);
-    CHECK(s_lookups < 80);
-    CHECK_EQ(listed(), 1);
-    fx[0].timer_ms = 6553500;
-    t0 = T;
-    full();
-    CHECK(T - t0 <= 1100000);
-}
-
-static void test_discovery_reads_lost_replies_again(void)
-{
-    fixtures(1);
-    fx[0].lose = 2;                 /* DEVICE_INFO's first two replies */
-    full();
-    rdm_device_t d;
-    size_t n = 1;
-    dmx_handler_get_rdm_devices(1, &d, &n);
-    CHECK_EQ(n, 1);
-    CHECK_EQ(d.dmx_start_address, 101);
-    CHECK(!strcmp(d.device_label, LABEL32));
-    CHECK(!strcmp(d.software_label, LABEL32));
-}
-
-static void test_discovery_reads_give_up(void)
-{
-    fixtures(1);
-    fx[0].lose = 1000000;           /* answers discovery, never a GET */
-    full();
-    CHECK_EQ(listed(), 1);
-    CHECK(s_lookups <= 5 * RDM_GET_TRIES);
-}
-
-static void abort_now(void) { dmx_handler_rdm_abort_discovery(1); }
-
-static void test_discovery_abort_keeps_list(void)
-{
-    fixtures(3);
-    full();
-    fixtures(4);
-    fx[3].busy = 1;
-    fx[3].timer_ms = 900;
-    s_on_delay = abort_now;
-    int64_t t0 = T;
-    background(1);
-    CHECK(T - t0 <= 100000);        /* didn't sit out the 900 ms */
-    CHECK_EQ(listed(), 3);
-    CHECK(!dmx_handler_rdm_is_discovering(1));
-}
-
-/* ---- raw relay --------------------------------------------------------- */
-
-static const rdm_uid_t CONSOLE = {0x7A70, 0x01020304};
-static const rdm_uid_t FIXTURE = {0x1234, 0x00000042};
-static const rdm_uid_t OTHER = {0x1234, 0x00000099};
-
-static void put_uid(uint8_t *d, rdm_uid_t u)
-{
-    d[0] = u.man_id >> 8; d[1] = (uint8_t)u.man_id;
-    d[2] = u.dev_id >> 24; d[3] = u.dev_id >> 16; d[4] = u.dev_id >> 8; d[5] = (uint8_t)u.dev_id;
-}
-static size_t packet(uint8_t *b, rdm_uid_t to, rdm_uid_t from, uint8_t cc, uint16_t pid, int pdl)
-{
-    memset(b, 0, 300);
-    b[0] = 0xCC; b[1] = 0x01; b[2] = (uint8_t)(24 + pdl);
-    put_uid(b + 3, to);
-    put_uid(b + 9, from);
-    b[15] = 9; b[20] = cc;
-    b[21] = pid >> 8; b[22] = (uint8_t)pid; b[23] = (uint8_t)pdl;
-    uint16_t sum = 0;
-    for (int i = 0; i < 24 + pdl; i++) sum += b[i];
-    b[24 + pdl] = sum >> 8; b[25 + pdl] = (uint8_t)sum;
-    return 26 + (size_t)pdl;
-}
-static esp_err_t relay(uint8_t cc, uint16_t pid, rdm_uid_t to)
-{
-    uint8_t req[300], resp[257];
-    size_t got;
-    size_t n = packet(req, to, CONSOLE, cc, pid, 0);
-    return dmx_handler_rdm_transaction(1, req, n, resp, sizeof(resp), &got);
-}
-static esp_err_t reply_with(rdm_uid_t to, rdm_uid_t from, uint8_t cc, uint16_t pid)
-{
-    raw.reply_len = packet(raw.reply, to, from, cc, pid, 4);
-    return relay(0x20, 0x0060, FIXTURE);
-}
-
-static void test_relay_takes_the_answer(void)
-{
-    CHECK_EQ(reply_with(CONSOLE, FIXTURE, 0x21, 0x0060), ESP_OK);
-    CHECK(raw.wait >= 27);          /* two full packets and 2.8 ms */
-}
-
-static void test_relay_refuses_others(void)
-{
-    CHECK_EQ(reply_with(CONSOLE, OTHER, 0x21, 0x0060), ESP_ERR_INVALID_RESPONSE);
-    CHECK_EQ(reply_with(OTHER, FIXTURE, 0x21, 0x0060), ESP_ERR_INVALID_RESPONSE);
-    CHECK_EQ(reply_with(CONSOLE, FIXTURE, 0x31, 0x0060), ESP_ERR_INVALID_RESPONSE);
-    CHECK_EQ(reply_with(CONSOLE, FIXTURE, 0x21, 0x0082), ESP_ERR_INVALID_RESPONSE);
-    raw.reply_len = packet(raw.reply, FIXTURE, CONSOLE, 0x20, 0x0060, 0);   /* our own echo */
-    CHECK_EQ(relay(0x20, 0x0060, FIXTURE), ESP_ERR_INVALID_RESPONSE);
-
-    raw.reply_len = packet(raw.reply, CONSOLE, FIXTURE, 0x21, 0x0060, 4);
-    raw.reply[23] = 9;              /* lengths disagree, checksum right */
-    uint16_t sum = 0;
-    for (int i = 0; i < 28; i++) sum += raw.reply[i];
-    raw.reply[28] = sum >> 8; raw.reply[29] = (uint8_t)sum;
-    CHECK_EQ(relay(0x20, 0x0060, FIXTURE), ESP_ERR_INVALID_RESPONSE);
-}
-
-static void test_relay_queued_message(void)
-{
-    raw.reply_len = packet(raw.reply, CONSOLE, FIXTURE, 0x21, 0x0082, 33);
-    CHECK_EQ(relay(0x20, 0x0020, FIXTURE), ESP_OK);
-    raw.reply_len = packet(raw.reply, CONSOLE, FIXTURE, 0x31, 0x00F0, 0);
-    CHECK_EQ(relay(0x20, 0x0020, FIXTURE), ESP_OK);
-    raw.reply_len = packet(raw.reply, CONSOLE, OTHER, 0x21, 0x0082, 0);
-    CHECK_EQ(relay(0x20, 0x0020, FIXTURE), ESP_ERR_INVALID_RESPONSE);
-}
-
-static void test_relay_only_requests(void)
-{
-    static const uint8_t cc[] = {0x00, 0x10, 0x11, 0x21, 0x31, 0x40, 0xFF};
-    for (size_t i = 0; i < sizeof(cc); i++) CHECK_EQ(relay(cc[i], 0x0060, FIXTURE), ESP_ERR_NOT_SUPPORTED);
-    CHECK_EQ(raw.sends, 0);
-    CHECK_EQ(relay(0x30, 0x00F0, RDM_UID_BROADCAST_ALL), ESP_OK);
-    CHECK_EQ(raw.sends, 1);
 }
 
 /* ---- stopping a port --------------------------------------------------- */
@@ -674,85 +203,13 @@ static int s_slow_task_waits, s_waits_with_driver;
 static void slow_task(void)
 {
     if (drv.installed[P1->dmx_num]) s_waits_with_driver++;
-    if (++s_slow_task_waits == 3) xSemaphoreGive(P1->out_done);   /* stops at last */
-}
-
-/* ---- output task: stop output, delta output ---------------------------- */
-
-static struct { bool send, changing; uint8_t level; int calls, change_at; int64_t end; } src;
-
-static bool test_source(uint8_t port, uint8_t *data, void *ud)
-{
-    (void)ud;
-    src.calls++;
-    if (src.changing) src.level++;      /* new levels faster than the port rate */
-    if (src.calls == src.change_at) src.level = 7;
-    memset(data, src.level, 512);
-    if (T >= src.end) P1->run = false;
-    return src.send;
-}
-
-/* Run the output task for @p ms of fake time; the frames it sent (the pass
- * that ends the run sends one too) */
-static int run_output(int ms)
-{
-    int before = raw.sends;
-    src.end = T + (int64_t)ms * 1000;
-    P1->run = true;
-    output_task(P1);
-    return raw.sends - before;
-}
-
-static int start_output(void)
-{
-    configure(DMX_MODE_OUTPUT);
-    dmx_handler_start_port(1);
-    dmx_handler_set_frame_source(1, test_source, NULL);
-    memset(&src, 0, sizeof(src));
-    src.send = true;
-    dmx_output_timing_t tm = effective_timing(P1);
-    return (int)period_ticks(&tm);    /* ms per frame */
-}
-
-static void test_output_stopped(void)
-{
-    int period = start_output();
-    CHECK(P1->is_active);
-    src.send = false;                   /* "stop output" while every source is lost */
-    CHECK_EQ(run_output(1000), 0);
-    CHECK_EQ(P1->stats.frames_sent, 0);
-    CHECK(src.calls >= 1000 / period - 1);   /* still asked at the port's rate */
-    src.send = true;                    /* a source is back */
-    int n = run_output(1000);
-    CHECK(n >= 1000 / period && n <= 1000 / period + 2);
-}
-
-static void test_output_delta(void)
-{
-    int period = start_output();
-    CHECK_EQ(dmx_handler_set_output_delta(1, true), ESP_OK);
-    src.change_at = 1100 / period;      /* a scene, a fade or a test pattern changes it */
-    /* the first frame, the same again 800 ms later, the change, and the
-     * changed frame again 800 ms after that: nothing in between */
-    CHECK_EQ(run_output(2500), 4);
-    CHECK_EQ(raw.sent[1], 7);
-    CHECK(src.calls >= 2500 / period);  /* it still looked at the port's rate */
-
-    src.change_at = 0;
-    src.changing = true;                /* new levels faster than the port rate */
-    int n = run_output(1000);
-    CHECK(n >= 1000 / period && n <= 1000 / period + 2);   /* never faster */
-
-    src.changing = false;
-    CHECK_EQ(dmx_handler_set_output_delta(1, false), ESP_OK);
-    n = run_output(1000);               /* continuous again */
-    CHECK(n >= 1000 / period && n <= 1000 / period + 2);
-    CHECK_EQ(dmx_handler_set_output_delta(9, true), ESP_ERR_INVALID_ARG);
+    if (++s_slow_task_waits == 3) xSemaphoreGive(P1->in_done);   /* stops at last */
 }
 
 static void test_stop_waits_for_a_slow_task(void)
 {
     int64_t t0 = T;
+    s_slow_task_waits = s_waits_with_driver = 0;
     s_on_timeout = slow_task;
     CHECK_EQ(dmx_handler_stop_port(1), ESP_OK);
     CHECK_EQ(s_slow_task_waits, 3);
@@ -762,87 +219,66 @@ static void test_stop_waits_for_a_slow_task(void)
     CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
 }
 
-/* ---- SETs from the web UI ---------------------------------------------- */
+/* ---- the input task ------------------------------------------------------ */
 
-static uint16_t listed_address(int i)
+static void test_frames_reach_the_callback(void)
 {
-    rdm_device_t d[FX_MAX];
-    size_t n = FX_MAX;
-    dmx_handler_get_rdm_devices(1, d, &n);
-    for (size_t k = 0; k < n; k++) {
-        if (U(d[k].uid) == U(fx[i].u)) return d[k].dmx_start_address;
-    }
-    return 0;
+    configure(DMX_MODE_INPUT);
+    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
+    drv.level = 77;
+    drv.rx_left = 50;
+    drv.silent_left = 10;               /* 2 s of nothing: signal lost */
+    input_task(P1);
+    CHECK_EQ(cb.frames, 50);
+    CHECK_EQ(cb.first, 77);
+    CHECK_EQ(cb.size, DMX_CHANNEL_COUNT);
+    CHECK_EQ(cb.losses, 1);
+    dmx_port_status_t st;
+    CHECK_EQ(dmx_handler_get_port_status(1, &st), ESP_OK);
+    CHECK(!st.stats.signal_present);
+    CHECK_EQ(st.stats.frames_received, 50);
+    CHECK_EQ(st.stats.last_slot_count, 512);
+    dmx_input_analysis_t an;
+    CHECK_EQ(dmx_handler_get_analysis(1, &an), ESP_OK);
+    CHECK_EQ(an.slots_max, 512);
+    CHECK_EQ(an.frames, 50);
+    CHECK_EQ(an.refresh_hz, 0);         /* the signal is gone */
 }
 
-static void test_set_address(void)
+static void test_responder_answers_and_identify(void)
 {
-    fixtures(1);
-    full();
-    CHECK_EQ(dmx_handler_rdm_set_address(1, fx[0].u, 33), ESP_OK);
-    CHECK_EQ(fx[0].addr, 33);
-    CHECK_EQ(listed_address(0), 33);
+    drv.rdm = true;
+    drv.identify = true;
+    drv.rx_left = 3;
+    input_task(P1);
+    CHECK_EQ(drv.responses, 3);
+    CHECK_EQ(cb.idents, 1);             /* only on a change */
+    CHECK(cb.ident);
+    CHECK_EQ(cb.frames, 0);             /* RDM is not level data */
+
+    configure(DMX_MODE_INPUT);          /* a plain input never answers */
+    dmx_handler_start_port(1);
+    drv.responses = 0;
+    drv.rx_left = 3;
+    input_task(P1);
+    CHECK_EQ(drv.responses, 0);
 }
 
-static void test_set_address_ack_timer(void)
+static void test_responder_start_address(void)
 {
-    fixtures(1);
-    full();
-    fx[0].busy = 1;
-    fx[0].timer_ms = 200;
-    int64_t t0 = T;
-    CHECK_EQ(dmx_handler_rdm_set_address(1, fx[0].u, 40), ESP_OK);
-    CHECK(T - t0 >= 200000);                   /* waited before reading it back */
-    CHECK_EQ(listed_address(0), 40);
-    CHECK_EQ(s_blocked_holding_bus, 0);
-}
-
-static void test_set_address_ack_timer_not_taken(void)
-{
-    fixtures(1);
-    full();
-    fx[0].busy = 1;
-    fx[0].timer_ms = 100;
-    fx[0].keeps_addr = true;
-    CHECK_EQ(dmx_handler_rdm_set_address(1, fx[0].u, 40), ESP_ERR_TIMEOUT);
-    CHECK_EQ(listed_address(0), 101);          /* from DEVICE_INFO, unchanged */
-}
-
-static void test_set_address_ack_timer_bounded(void)
-{
-    fixtures(1);
-    full();
-    fx[0].busy = 1000000;
-    fx[0].timer_ms = 0;
-    int64_t t0 = T;
-    CHECK_EQ(dmx_handler_rdm_set_address(1, fx[0].u, 40), ESP_ERR_TIMEOUT);
-    CHECK(T - t0 <= 1100000);
-}
-
-static void test_set_address_broadcast(void)
-{
-    fixtures(3);
-    full();
-    CHECK_EQ(dmx_handler_rdm_set_address(1, RDM_UID_BROADCAST_ALL, 7), ESP_OK);
-    for (int i = 0; i < 3; i++) {
-        CHECK_EQ(fx[i].addr, 7);
-        CHECK_EQ(listed_address(i), 7);
-    }
-    rdm_uid_t maker = {0x4C44, 0xFFFFFFFF};    /* every fixture of one maker */
-    CHECK_EQ(dmx_handler_rdm_set_address(1, maker, 9), ESP_OK);
-    CHECK_EQ(listed_address(2), 9);
-}
-
-static void test_set_ack_timer_is_taken(void)
-{
-    fixtures(1);
-    full();
-    fx[0].busy = 1;
-    uint8_t on = 1;
-    CHECK_EQ(dmx_handler_rdm_set(1, fx[0].u, 0x1000, &on, 1), ESP_OK);
-    fixtures(1);
-    fx[0].cut = true;
-    CHECK_EQ(dmx_handler_rdm_set(1, fx[0].u, 0x1000, &on, 1), ESP_ERR_TIMEOUT);
+    dmx_responder_info_t r = {.footprint = 8, .description = "8 relays",
+                              .product_category = 0x0700, .start_address = 20};
+    dmx_handler_set_responder_info(&r);
+    configure(DMX_MODE_RDM_RESPONDER);
+    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
+    CHECK_EQ(dmx_handler_get_start_address(1), 20);
+    CHECK_EQ(dmx_handler_set_start_address(1, 30), ESP_OK);
+    CHECK_EQ(dmx_handler_get_start_address(1), 30);
+    CHECK_EQ(dmx_handler_set_start_address(1, 0), ESP_ERR_INVALID_ARG);
+    configure(DMX_MODE_INPUT);          /* not a responder: no address */
+    dmx_handler_start_port(1);
+    CHECK_EQ(dmx_handler_get_start_address(1), 0);
+    dmx_handler_set_responder_info(NULL);
 }
 
 /* ---- driver installs and saving ---------------------------------------- */
@@ -856,7 +292,7 @@ static void test_install_on_dmx_core(void)
 
 static void test_install_without_the_task(void)
 {
-    configure(DMX_MODE_OUTPUT);
+    configure(DMX_MODE_INPUT);
     s_create_fail = 1;
     CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
     CHECK_EQ(drv.installs, 2);
@@ -864,24 +300,24 @@ static void test_install_without_the_task(void)
 
 static void test_install_fails(void)
 {
-    configure(DMX_MODE_OUTPUT);
+    configure(DMX_MODE_INPUT);
     drv.install_fail = 1;
     CHECK(dmx_handler_start_port(1) != ESP_OK);
-    CHECK(!dmx_handler_rdm_available(1));
-    CHECK_EQ(*(int *)P1->bus, 1);
+    dmx_port_status_t st;
+    dmx_handler_get_port_status(1, &st);
+    CHECK(!st.is_active);
 }
 
 static void test_uninstall_busy_driver(void)
 {
     drv.delete_refuse = 3;          /* busy for a moment */
-    configure(DMX_MODE_OUTPUT);
+    configure(DMX_MODE_INPUT);
     CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
     CHECK_EQ(drv.installs, 2);
 
     drv.delete_refuse = 1000;       /* stuck */
-    configure(DMX_MODE_OUTPUT);
+    configure(DMX_MODE_INPUT);
     CHECK(P1->driver_installed);
-    CHECK(!rdm_bus_ok(P1));
     CHECK(dmx_handler_start_port(1) != ESP_OK);
     drv.delete_refuse = 0;          /* free again */
     CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
@@ -890,8 +326,6 @@ static void test_uninstall_busy_driver(void)
 
 static void test_saved_while_dmx_runs(void)
 {
-    configure(DMX_MODE_RDM_RESPONDER);
-    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
     drv.staged = 2;
     drv.rx_left = 100;              /* 2.3 s */
     input_task(P1);
@@ -909,42 +343,31 @@ static void test_plain_input_saves_nothing(void)
     CHECK_EQ(drv.commits, 0);
 }
 
+/* Ghost Relay never sends DMX: the driver refuses the sending modes
+ * (config_sanitize() and the board's mode list refuse them too) */
+static void test_refuses_sending_modes(void)
+{
+    CHECK_EQ(configure(DMX_MODE_OUTPUT), ESP_ERR_NOT_SUPPORTED);
+    CHECK_EQ(configure(DMX_MODE_RDM_MASTER), ESP_ERR_NOT_SUPPORTED);
+    CHECK(P1->is_active);           /* the running responder was left alone */
+    CHECK_EQ(configure(DMX_MODE_INPUT), ESP_OK);
+    CHECK_EQ(configure(DMX_MODE_DISABLED), ESP_OK);
+    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
+    CHECK(!P1->is_active);          /* off stays off */
+}
+
 int main(void)
 {
-    RUN(test_discovery_full);
-    RUN(test_discovery_lost_mute_replies);
-    RUN(test_discovery_cable_out_for_a_moment);
-    RUN(test_discovery_gone_then_back);
-    RUN(test_discovery_misses_in_a_row);
-    RUN(test_discovery_all_gone);
-    RUN(test_discovery_forty);
-    RUN(test_discovery_full_list);
-    RUN(test_discovery_flush);
-    RUN(test_discovery_random_faults);
-    RUN(test_discovery_labels_whole);
-    RUN(test_discovery_ack_timer);
-    RUN(test_discovery_ack_timer_bounded);
-    RUN(test_discovery_reads_lost_replies_again);
-    RUN(test_discovery_reads_give_up);
-    RUN(test_stop_waits_for_a_slow_task);
-    RUN(test_output_stopped);
-    RUN(test_output_delta);
-    RUN(test_set_address);
-    RUN(test_set_address_ack_timer);
-    RUN(test_set_address_ack_timer_not_taken);
-    RUN(test_set_address_ack_timer_bounded);
-    RUN(test_set_address_broadcast);
-    RUN(test_set_ack_timer_is_taken);
-    RUN(test_discovery_abort_keeps_list);
-    RUN(test_relay_takes_the_answer);
-    RUN(test_relay_refuses_others);
-    RUN(test_relay_queued_message);
-    RUN(test_relay_only_requests);
     RUN(test_install_on_dmx_core);
+    RUN(test_stop_waits_for_a_slow_task);
+    RUN(test_frames_reach_the_callback);
+    RUN(test_responder_answers_and_identify);
+    RUN(test_responder_start_address);
     RUN(test_install_without_the_task);
     RUN(test_install_fails);
     RUN(test_uninstall_busy_driver);
     RUN(test_saved_while_dmx_runs);
     RUN(test_plain_input_saves_nothing);
+    RUN(test_refuses_sending_modes);
     return test_summary();
 }

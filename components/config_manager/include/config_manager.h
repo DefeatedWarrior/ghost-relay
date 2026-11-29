@@ -11,7 +11,9 @@
 /** Number of DMX ports on this board (config_t.ports[]) */
 #define CONFIG_DMX_PORTS BOARD_DMX_PORTS
 
-// DMX port modes
+/* DMX port modes. Ghost Relay ports only receive: disabled, DMX input, RDM
+ * responder. OUTPUT and RDM_MASTER keep their numbers so old settings files
+ * load (config_sanitize() turns them into the board's default mode). */
 typedef enum {
     DMX_MODE_DISABLED = 0,
     DMX_MODE_OUTPUT,
@@ -60,141 +62,21 @@ typedef enum {
 } net_mode_t;
 #define NET_MODE_LAST NET_MODE_AP
 
-// Data-loss behaviour (Art-Net 4 "failsafe"), applied once every source of
-// an output port is lost (not at power-on before any data arrived)
+/* What the merge engine outputs once every source is lost (merge_engine.h).
+ * The output channels have their own loss setting (output_engine.h). */
 typedef enum {
-    LOSS_HOLD_LAST_LOOK = 0,   // keep outputting the last received levels
+    LOSS_HOLD_LAST_LOOK = 0,   // keep the last received levels
     LOSS_BLACKOUT,             // go to zero
     LOSS_FULL,                 // every channel at full
-    LOSS_SCENE,                // the port's failsafe scene (zero if it has none)
-    LOSS_STOP_OUTPUT,          // send no DMX: the fixtures do what they do on signal loss
+    LOSS_SCENE,                // given levels
+    LOSS_STOP_OUTPUT,          // nothing
 } loss_behavior_t;
 #define LOSS_LAST LOSS_STOP_OUTPUT
-#define LOSS_AS_NODE (-1)          // port_config_t.loss_behavior: the node's (merge.loss_behavior)
 
-/* DMX output timing limits (E1.11: break >= 92 us, MAB >= 12 us; RDM
- * controllers need a break of 176-352 us) */
-#define CONFIG_DMX_RATE_MIN     1
-#define CONFIG_DMX_RATE_MAX     44     /* full 512-slot frames: ~44 Hz max */
-#define CONFIG_DMX_RATE_DEFAULT 44
-#define CONFIG_DMX_BREAK_MIN    92
-#define CONFIG_DMX_BREAK_MAX    1000
-#define CONFIG_DMX_BREAK_DEFAULT 176
-#define CONFIG_DMX_MAB_MIN      12
-#define CONFIG_DMX_MAB_MAX      1000
-#define CONFIG_DMX_MAB_DEFAULT  12
-#define CONFIG_DMX_SLOTS_MIN    24
-#define CONFIG_DMX_SLOTS_MAX    512
-
-/*
- * Output processing per port, applied to the merged levels just before they
- * go on the wire (node mode). Patches are applied first (in list order, each
- * reading the unpatched levels), then limits, then parks, so a park always
- * wins. JSON: "rules": [{"type":"patch","channel":101,"count":10,"from":1},
- * {"type":"limit","channel":20,"count":2,"level":128},
- * {"type":"park","channel":5,"count":1,"level":255}]
- */
-#define CONFIG_PORT_RULES_MAX 8
-
-typedef enum {
-    PORT_RULE_PATCH = 1,   /* channel..channel+count-1 take the levels of from.. */
-    PORT_RULE_LIMIT,       /* never above level */
-    PORT_RULE_PARK,        /* always level, whatever arrives */
-} port_rule_type_t;
-#define PORT_RULE_FIRST PORT_RULE_PATCH
-#define PORT_RULE_LAST  PORT_RULE_PARK
-
-typedef struct {
-    uint8_t type;          /* port_rule_type_t */
-    uint8_t level;         /* limit / park level, 0-255 */
-    uint16_t channel;      /* first channel it changes, 1-512 */
-    uint16_t count;        /* number of channels, 1-(513-channel) */
-    uint16_t from;         /* patch: first channel it reads, 1-(513-count) */
-} port_rule_t;
-
-/* Where an input port sends its DMX (port_config_t.send_to) */
-typedef enum {
-    SEND_TO_ALL = 0,    /* Art-Net broadcast, sACN multicast */
-    SEND_TO_NODES,      /* ArtDmx unicast to the Art-Net nodes that output the universe
-                           (found by ArtPoll; broadcast while there are none); sACN multicast */
-    SEND_TO_LIST,       /* Art-Net and sACN unicast to send_list only */
-    SEND_TO_NONE,       /* nowhere: the input only feeds this node's outputs */
-} send_to_t;
-#define SEND_TO_LAST SEND_TO_NONE
-#define CONFIG_SEND_LIST_MAX 4
-
-// Port configuration
+/* A DMX port: wired DMX into the output universe, and the RDM responder */
 typedef struct {
     dmx_mode_t mode;
-    uint16_t universe_primary;    // Art-Net 15-bit Port-Address (0-32767)
-    int16_t universe_secondary;   // Art-Net backup Port-Address for MERGE_MODE_BACKUP, -1 = none
-    int16_t universe_offset;      // reserved
-    uint16_t sacn_universe;       // sACN / E1.31 universe (1-63999)
-    protocol_mode_t protocol_mode;
-    merge_mode_t merge_mode;
-    bool rdm_enabled;
-
-    /* Output timing (output ports) */
-    uint8_t out_rate_hz;          // frames per second (1-44)
-    uint16_t break_us;            // break length
-    uint16_t mab_us;              // mark-after-break length
-    uint16_t out_slots;           // slots per frame (24-512); fewer = faster refresh
-
-    /* Scenes (scene ids, 0 = none) */
-    uint8_t startup_scene;        // played at power-on until a console sends data
-    uint8_t failsafe_scene;       // output when sources are lost and loss = LOSS_SCENE
-    /* Once every source is lost (output ports): a loss_behavior_t, or
-     * LOSS_AS_NODE for the node's merge.loss_behavior. JSON: "loss_behavior" */
-    int8_t loss_behavior;
-    /* Delta output (output ports): a frame when new data arrives, plus one
-     * every 800 ms to keep the fixtures listening, instead of a steady
-     * refresh. JSON: "delta_output". Art-Net: AcStyleDelta / AcStyleConst. */
-    bool delta_output;
-
-    /* Output processing (output ports, see port_rule_t) */
-    port_rule_t rules[CONFIG_PORT_RULES_MAX];
-    uint8_t rule_count;
-
-    /* Routing (output ports): the DMX arriving on other ports' inputs, merged
-     * with the network sources (local_only false) or without them (local_only
-     * true: the port ignores Art-Net / sACN; with one input it is a splitter
-     * that follows the input frame by frame). Bit p-1 = port p's input, never
-     * the port's own bit. JSON: "local_inputs": [2, 4], "local_only": false */
-    uint8_t local_inputs;
-    bool local_only;
-
-    /* Destinations (input ports), see send_to_t. Unicast is the one to use
-     * on Wi-Fi: access points hold broadcast and multicast until the next
-     * DTIM beacon (often 100-300 ms) and never resend a lost one.
-     * JSON: "send_to": "all" | "nodes" | "list", "send_list": ["10.0.0.20"] */
-    uint8_t send_to;
-    uint8_t send_count;
-    uint32_t send_list[CONFIG_SEND_LIST_MAX];   /* IPv4, network byte order */
 } port_config_t;
-
-/** "all" / "nodes" / "list" / "none" */
-const char *config_send_to_name(uint8_t send_to);
-
-/** Bits of every port on the board, for port_config_t.local_inputs */
-#define CONFIG_PORT_BITS ((uint8_t)((1u << CONFIG_DMX_PORTS) - 1))
-
-/* DMX tester mode (CONFIG_NODE_TESTER). The node stops being an Art-Net /
- * sACN node and each port does one tester job, driven from the web UI. */
-typedef enum {
-    TESTER_ROLE_OFF = 0,
-    TESTER_ROLE_SEND,      /* DMX output: levels, test patterns, output timing */
-    TESTER_ROLE_RECEIVE,   /* DMX input: levels, analyser, flicker watch */
-    TESTER_ROLE_RDM,       /* RDM controller: discovery, identify, addressing */
-} tester_role_t;
-#define TESTER_ROLE_LAST TESTER_ROLE_RDM
-
-typedef struct {
-    uint8_t role;          /* tester_role_t */
-    uint8_t rate_hz;       /* output timing of send / RDM ports */
-    uint16_t break_us;
-    uint16_t mab_us;
-    uint16_t slots;
-} tester_port_config_t;
 
 #define CONFIG_ARTNET_UNIVERSE_MAX 32767
 #define CONFIG_SACN_UNIVERSE_MIN   1
@@ -210,9 +92,9 @@ typedef struct {
 #define CONFIG_ADMIN_SALT_HEX      32   /* 16 random bytes, hex */
 
 /*
- * Output universes: the universes the node's output channels (relays,
- * analogue outputs) follow. Each is one merge-engine slot after the DMX
- * ports (merge slot CONFIG_DMX_PORTS + n). docs/DESIGN.md, "Stage 1 design".
+ * The output universe: the one universe the output channels (relays,
+ * analogue outputs) follow, merge slot MERGE_SLOT_OUT. Wired DMX from a DMX
+ * port, Art-Net and sACN can all feed it. docs/DESIGN.md.
  */
 typedef enum {
     OUT_FROM_BOTH = 0,      /* wired DMX and the network, merged */
@@ -230,12 +112,11 @@ typedef enum {
 #define OUT_PREC_LAST OUT_PREC_NETWORK
 
 typedef struct {
-    bool enabled;
     uint8_t from;             /* out_from_t */
     uint8_t wired_port;       /* DMX port 1..CONFIG_DMX_PORTS (an input port), 0 = none */
     uint8_t precedence;       /* out_prec_t */
     uint8_t protocol_mode;    /* protocol_mode_t */
-    uint8_t merge_mode;       /* merge_mode_t */
+    uint8_t merge_mode;       /* MERGE_MODE_HTP or MERGE_MODE_LTP */
     uint16_t artnet;          /* 15-bit Port-Address */
     uint16_t sacn;            /* 1..63999 */
 } out_universe_config_t;
@@ -270,27 +151,19 @@ typedef struct {
         output_engine_config_t engine;
         output_patch_t patch;
         char name[OUTPUT_MAX][CONFIG_OUTPUT_NAME_LEN];
-        out_universe_config_t universe[OUTPUT_UNIVERSES_MAX];
+        out_universe_config_t universe;
     } outputs;
 
     struct {
         uint8_t timeout_seconds;      // source timeout (1-60 s)
-        loss_behavior_t loss_behavior;
     } merge;
 
     struct {
         char short_name[18];
         char long_name[64];
-        uint8_t sacn_priority;        // priority of sACN this node transmits (DMX input)
         bool allow_ip_prog;           // consoles may change the IP address (ArtIpProg)
+        uint8_t led_brightness;       // status LED, 0 (off) to 100 %
     } node_info;
-
-    /* DMX tester mode. "enabled" is read at start-up only: changing it
-     * takes a restart. The port jobs and timing apply live. */
-    struct {
-        bool enabled;
-        tester_port_config_t ports[CONFIG_DMX_PORTS];
-    } tester;
 
     /* Web UI admin credentials. Only ever read from / written to the config
      * file: config_from_json() (the web API) cannot change them. First-run
@@ -395,9 +268,6 @@ esp_err_t config_to_json(char **json_str);
  */
 esp_err_t config_from_json(const char *json_str);
 
-/** One port's settings as a cJSON object (the "portN" object of the config) */
-struct cJSON *config_port_to_json(const port_config_t *p);
-
 /**
  * The settings as the web API and the USB setup show them: everything except
  * the admin credentials, the AP password and Wi-Fi passwords (profiles say
@@ -419,23 +289,6 @@ const char *config_update_problem(const struct cJSON *doc);
 
 /** Parse a dotted IPv4 address into network byte order. False if it isn't one. */
 bool config_parse_ipv4(const char *s, uint32_t *out);
-
-/** Why @p r is not a usable port rule, or NULL if it is fine */
-const char *config_port_rule_problem(const port_rule_t *r);
-
-/** JSON name of a rule type ("patch", "limit", "park"), NULL if unknown */
-const char *config_port_rule_name(uint8_t type);
-
-/** "off" / "send" / "receive" / "rdm" */
-const char *config_tester_role_name(uint8_t role);
-/** Parse a tester role name; -1 if unknown */
-int config_tester_role_from_name(const char *name);
-
-/**
- * Settings DMX port @p port runs with in tester mode: the port's normal
- * settings with the mode, RDM and output timing taken from the tester.
- */
-void config_tester_port_settings(const config_t *c, int port, port_config_t *out);
 
 /**
  * @brief Clamp every field of @p cfg to a valid value and make sure all

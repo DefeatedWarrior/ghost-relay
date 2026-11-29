@@ -6,10 +6,11 @@ them out again. [`BRIEF.md`](BRIEF.md) is Will's brief; this file says how it
 is being built. Keep it current: change it in the same commit as the code.
 
 Status: Stage 0 done (commit `1fd7c70`). Stage 1 written, built and
-host-tested, waiting for the bench and Will's go-ahead. Nothing has run on
-relay hardware.
+host-tested, and flashed once on Will's unit. After that flash Will asked for
+the strip-down below; it is built and host-tested, not yet on hardware.
+Waiting for the bench and Will's go-ahead.
 
-### Stage 1 progress (not committed yet)
+### Stage 1 progress
 
 Built for every board (full and minimal builds) and host-tested; nothing has
 run on hardware. The bench checks are in [`BENCH-STAGE1.md`](BENCH-STAGE1.md).
@@ -63,6 +64,83 @@ sync and the web handlers. They are on the bench list.
 | Configurator on Will's GitHub page | yes, after Stage 2; flasher after Stage 1 |
 | Modular inputs and outputs | yes: "so I can do analogue outs or whatever else I need" (see below) |
 | What "inputs" means | physical inputs: buttons, sensors, analogue in (input drivers), not more data protocols |
+
+### Strip-down (Will, 29 November 2026, after the first flash)
+
+"A lot of the stuff that's in Ghostlight Node is Ghostlight Node stuff, and I
+don't need it in Ghost Relay. It needs to be more simple." Ghost Relay is a
+receiver: Art-Net, sACN and the DMX XLR in, relays (and later other output
+drivers) out.
+
+| Question | Answer |
+|---|---|
+| DMX → network (Art-Net / sACN transmitter, input ports' send-to) | removed |
+| Wired DMX | kept: drives the outputs and answers RDM (start address, identify) |
+| DMX output (network → DMX out, Ghostlight's node job) | removed on every board: ports are off, DMX input or RDM responder |
+| Scenes, DMX tools, DMX tester mode, channel rules, signal check / other nodes | removed |
+| RDM controller ("RDM finder") | removed |
+| RDM over Art-Net | Will chose to keep it, but the bridge only reaches fixtures through RDM controller ports, which no longer exist, so it is removed. The unit itself answering ArtTod / ArtRdm is a later feature. |
+| Output universes | one: Art-Net and sACN universe, start address, wired against network |
+| Web page | one simple page: universe and DMX address at the top, the relays (state, test, name), switching settings folded away; then network and system |
+
+How it is built (compiled for every board and
+host-tested, nothing on hardware):
+
+- **Board layer**: `fill()` masks every port's modes with
+  `BOARD_MODES_RECEIVE`, so no board can offer DMX output or RDM controller
+  whatever its header says. Default mode RDM responder. `send_to` and
+  `board_port_can_output()` are gone. The three checks stay:
+  `config_sanitize()` (a refused mode becomes the board's default),
+  `config_update_problem()` (the web API is told "off, a DMX input or an RDM
+  responder") and `dmx_handler_configure_port()`.
+- **Settings** (JSON `version` 3): a port has only `mode`; `outputs.universe`
+  is one object (`artnet`, `sacn`, `protocol_mode`, `merge_mode` HTP or LTP,
+  `from`, `wired_port`, `precedence`); the patch has a start address and a
+  list of plain addresses; `merge` has only `timeout_seconds`; no tester,
+  `sacn_priority` or merge loss. A file below version 3 (Ghostlight, Stage
+  1) is read and saved again: the old patch universe picks which of the four
+  `universes` becomes the one, and custom entries on another universe become
+  "not patched".
+- **Merge engine**: 2 slots, made on `merge_engine_config()` only;
+  `MERGE_SLOT_OUT` (1) is the output universe. Slot 2 is unused.
+- **Art-Net**: one port (`ARTNET_NODE_PORTS` 1, bind index 1), the output
+  universe; ArtAddress only for that port.
+- **main/**: `app_routing.c` routes Art-Net, sACN and the wired port into
+  `MERGE_SLOT_OUT`; no transmitters, scenes, tester, source monitor or RDM
+  bridge. `app_drop_wired()` removes a stopped port's source.
+- **DMX driver**: `dmx_handler.c` is receive-only (clean-up, same day):
+  one input task per port, which forwards level frames, answers RDM as a
+  responder, keeps the input analyser and reports loss. The output task,
+  RDM discovery and controller, bus lock, break/MAB sniffer and frame
+  source are gone, with `tools/artnet_rdm_test.py` and the driver's
+  `TESTING.md`. It still refuses the sending modes. The vendored `esp_dmx`
+  keeps its own send and controller code (never called).
+- **Web**: `components/web_server/web_ui/` is a new single page (about 12 KB
+  gzipped): DMX address (Art-Net, sACN, start, follow, protocol), relays
+  (name, address, level, state, test on/off/release, all off, "Switching
+  settings" folded), DMX port, network, system (firmware upload, sign-in,
+  restart, log, factory reset). The websocket is off; the page polls
+  `/api/outputs` every second. The upload refuses files named factory, full
+  or merged and asks for the `-ota.bin`. `tools/ui_mock.py` fakes the slim
+  API.
+- **Status LED brightness** (Will, 29 November 2026): `node_info.led_brightness`
+  0 (off) to 100 %, default 100. `led_manager_set_brightness()` scales every
+  colour on a square curve (50 % looks about half) and never rounds a lit
+  colour to black; applied before the LED starts and on every apply. A
+  slider in System → Unit saves on release. Identify always blinks at full
+  brightness (`led_manager_set_custom_full()`), so a dimmed unit can still
+  be found.
+- **Art-Net senders on one computer** (Will's relays toggled with two
+  programs on one laptop): the merge engine told Art-Net sources apart by
+  IP address only, so two programs were one source whose levels flipped
+  every packet. `merge_input_t.sender` (UDP source port << 8 | ArtDmx
+  Physical) now splits them; each has its own sequence numbers and they
+  merge HTP/LTP like any two sources. ArtSync is still ignored while more
+  than one source contributes. `test_merge` has the case (it failed before
+  the fix).
+- **Removed components and files**: the Art-Net/sACN transmitters, scenes,
+  DMX tools, tester, port rules, source monitor, RDM bridge, their web
+  routes and their host tests.
 
 ## Modular inputs and outputs
 
@@ -146,18 +224,17 @@ pins while Wi-Fi is on.
    a JSON file instead.
 2. **Resource registry**: `board_pin_claim(gpio, owner)` refuses reserved pins
    and pins already claimed, with the owner in the message.
-3. **Output universes**: up to 4. Each: enabled, Art-Net Port-Address, sACN
-   universe, protocol mode, merge mode, input (both / wired / network), wired
-   port, precedence. Precedence is the wired source's merge priority: 100
-   (highest wins), 201 (wired first), 1 (network first). They use merge
-   engine slots after the DMX ports; merge contexts (~9.6 KB each) are
-   allocated only when used, and only for DMX ports that can output, because
-   relay8-pico has no PSRAM. Merge loss for these slots is "hold last look";
+3. **Output universe** (one since the strip-down; Stage 1 had up to 4):
+   Art-Net Port-Address, sACN universe, protocol mode, merge mode, input
+   (both / wired / network), wired port, precedence. Precedence is the wired source's merge priority: 100
+   (highest wins), 201 (wired first), 1 (network first). It uses merge
+   slot `MERGE_SLOT_OUT`; merge contexts (~9.6 KB each) are allocated only
+   when configured, because relay8-pico has no PSRAM. Merge loss for these slots is "hold last look";
    the output engine applies each channel's own loss action. On wired DMX
    loss (1 s) the wired source is removed straight away (`terminated`).
-   Default: universe 1 enabled, Art-Net 0, sACN 1, wired DMX from port 1.
-4. **Patch**: consecutive from a start address on one universe, or custom per
-   channel (universe, address). RDM start address = consecutive start. An
+   Default: Art-Net 0, sACN 1, wired DMX from port 1.
+4. **Patch**: consecutive from a start address, or custom per channel (an
+   address, 0 = not patched). RDM start address = consecutive start. An
    RDM SET of the start address is copied into the patch (main task, checked
    once a second and before every apply, so applying never undoes it). With a
    custom patch the responder reports channel 1's address and an RDM SET is
@@ -166,16 +243,15 @@ pins while Wi-Fi is on.
    every port start.
 5. **Output task**: core 1, priority 10, watchdog, wakes on new data or sync,
    else every 20 ms.
-6. **DMX port on relay8-pico**: RDM responder by default, send-to `none`
-   (new): it does not re-broadcast the desk. Only disabled, input and RDM
-   responder allowed; tester roles off/receive only; DMX tools never transmit.
+6. **DMX port on relay8-pico**: RDM responder by default. Only disabled,
+   input and RDM responder allowed (every board since the strip-down).
 7. **RDM**: one personality, footprint = number of channels the patch uses,
    product category power control, start address 1 to (513 - footprint),
    software version label with the version, identify blinks the LED.
-8. **Art-Net**: ArtPollReply lists output universes as output ports (bind
-   index after the DMX ports). ArtAddress SwOut, merge commands; AcFail maps
+8. **Art-Net**: ArtPollReply lists the output universe as the one output
+   port (bind index 1). ArtAddress SwOut, merge commands; AcFail maps
    Hold to stay, Zero to off, Full to on.
-9. **sACN**: join output universes; data universes before sync universes;
+9. **sACN**: join the output universe, then its sources' sync universes;
    limit 8.
 10. **Status LED** (WS2812B), first that applies: identify white fast
     blink; Art-Net mute off; power-up count orange fast blink; fault
@@ -191,9 +267,8 @@ pins while Wi-Fi is on.
     settings; so does running 3 s. The 5th quick power-up resets the
     settings and restarts (outputs off throughout). The LED blinks orange
     fast while the count is 2 or more.
-12. **Web page**: channel states and values, source status, patch, switching
-    settings, loss actions, test switches (sign-in), all off; settings the
-    board cannot use are hidden. Saving must not flicker unaffected channels.
+12. **Web page**: since the strip-down one simple page (see "Strip-down").
+    Saving must not flicker unaffected channels.
 13. **Host tests**: output engine (thresholds, minimum time, surge, loss
     actions, boot state, tests, all off), patch limits, settings sanitising,
     a 1-port relay8-pico build of the settings code (`test_relay8`), and a
@@ -209,8 +284,10 @@ pins while Wi-Fi is on.
 - Core dump to flash is on: without the panic hook, relays would hold their
   state for the seconds the dump takes.
 - ESP-IDF demotes some warnings; `CMakeLists.txt` turns them back into errors.
-- Host tests assume 2 ports (`test_artnet`, `test_config`, `test_merge` use
-  port 2); they now build as `esp32-devkitc`.
+- Host tests build as `esp32-devkitc` (2 DMX ports); `test_relay8` and
+  `test_boards_relay8` build the 1-port relay8-pico. Since the strip-down
+  `test_artnet` uses one Art-Net port and `test_merge` configures both merge
+  slots in `reset()`.
 
 ## Later
 

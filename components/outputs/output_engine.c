@@ -281,26 +281,20 @@ uint16_t output_patch_footprint(const output_engine_config_t *cfg)
 }
 
 void output_patch_resolve(const output_patch_t *p, const output_engine_config_t *cfg,
-                          output_patch_entry_t out[OUTPUT_MAX])
+                          uint16_t out[OUTPUT_MAX])
 {
-    memset(out, 0, sizeof(output_patch_entry_t) * OUTPUT_MAX);
+    memset(out, 0, sizeof(uint16_t) * OUTPUT_MAX);
     uint32_t addr = p->start;
     for (int i = 0; i < cfg->count && i < OUTPUT_MAX; i++) {
         uint8_t w = output_channel_width(&cfg->ch[i]);
-        output_patch_entry_t e;
+        uint32_t a;
         if (p->mode == OUTPUT_PATCH_CUSTOM) {
-            e = p->custom[i];
+            a = p->custom[i];
         } else {
-            e.universe = p->universe;
-            e.address = (uint16_t)addr;
+            a = addr;
             addr += w;
         }
-        if (e.universe < 1 || e.universe > OUTPUT_UNIVERSES_MAX ||
-            e.address < 1 || e.address + w - 1 > 512) {
-            e.universe = 0;
-            e.address = 0;
-        }
-        out[i] = e;
+        out[i] = (a >= 1 && a + w - 1 <= 512) ? (uint16_t)a : 0;
     }
 }
 
@@ -308,34 +302,15 @@ bool output_patch_sanitize(output_patch_t *p, const output_engine_config_t *cfg)
 {
     bool changed = false;
     if (p->mode > OUTPUT_PATCH_CUSTOM) { p->mode = OUTPUT_PATCH_CONSECUTIVE; changed = true; }
-    if (p->universe < 1 || p->universe > OUTPUT_UNIVERSES_MAX) { p->universe = 1; changed = true; }
     uint16_t fp = output_patch_footprint(cfg);
     uint16_t max_start = fp ? (uint16_t)(513 - fp) : 512;
     if (p->start < 1) { p->start = 1; changed = true; }
     if (p->start > max_start) { p->start = max_start; changed = true; }
     for (int i = 0; i < OUTPUT_MAX; i++) {
-        output_patch_entry_t *e = &p->custom[i];
         uint8_t w = output_channel_width(&cfg->ch[i]);
-        if (e->universe > OUTPUT_UNIVERSES_MAX) { e->universe = 0; changed = true; }
-        if (e->universe == 0) {
-            if (e->address) { e->address = 0; changed = true; }
-            continue;
-        }
-        if (e->address < 1) { e->address = 1; changed = true; }
-        if (e->address > 513 - w) { e->address = (uint16_t)(513 - w); changed = true; }
+        if (p->custom[i] > 513 - w) { p->custom[i] = (uint16_t)(513 - w); changed = true; }
     }
     return changed;
-}
-
-uint8_t output_patch_universes(const output_patch_t *p, const output_engine_config_t *cfg)
-{
-    output_patch_entry_t r[OUTPUT_MAX];
-    output_patch_resolve(p, cfg, r);
-    uint8_t mask = 0;
-    for (int i = 0; i < cfg->count && i < OUTPUT_MAX; i++) {
-        if (r[i].universe) mask |= (uint8_t)(1u << (r[i].universe - 1));
-    }
-    return mask;
 }
 
 // ============================================================================

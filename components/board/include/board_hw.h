@@ -33,7 +33,6 @@ typedef struct {
     int8_t uart, tx, rx, dir, bias, led;
     uint8_t modes;            /**< BOARD_MODE_BIT() of every mode the port may run */
     uint8_t default_mode;     /**< dmx_mode_t */
-    uint8_t default_send_to;  /**< send_to_t */
 } board_dmx_port_t;
 
 typedef struct {
@@ -69,9 +68,6 @@ uint8_t board_output_count(void);
 
 /** True if DMX port @p port (1-based) may run mode @p mode (dmx_mode_t) */
 bool board_port_mode_allowed(int port, int mode);
-
-/** True if DMX port @p port may ever send DMX frames (output or RDM controller) */
-bool board_port_can_output(int port);
 
 /**
  * Pin registry. Claim @p gpio for @p owner (a name the message shows, kept

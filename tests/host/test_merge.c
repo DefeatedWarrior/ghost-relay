@@ -22,6 +22,10 @@ static void reset(void)
     host_fakes_reset();
     merge_engine_deinit();
     merge_engine_init();
+    /* slots exist once configured (the firmware configures MERGE_SLOT_OUT) */
+    for (uint8_t s = 1; s <= MERGE_SLOTS; s++) {
+        merge_engine_config(s, MERGE_MODE_HTP, MERGE_DEFAULT_TIMEOUT_US / 1000);
+    }
 }
 
 /* A full frame with every slot at @p v */
@@ -38,6 +42,19 @@ static esp_err_t push_artnet(uint8_t port, uint32_t ip, const uint8_t *data, uin
         .protocol = SOURCE_PROTOCOL_ARTNET, .source_ip = ip,
         .priority = MERGE_ARTNET_PRIORITY, .start_code = 0x00,
         .data = data, .length = len,
+    };
+    return merge_engine_push(port, &in);
+}
+
+/* Art-Net from one of several programs on the same computer (@p sender:
+ * UDP port and Physical), with its own sequence numbers */
+static esp_err_t push_artnet_from(uint8_t port, uint32_t ip, uint32_t sender, uint8_t seq,
+                                  const uint8_t *data)
+{
+    merge_input_t in = {
+        .protocol = SOURCE_PROTOCOL_ARTNET, .source_ip = ip, .sender = sender,
+        .priority = MERGE_ARTNET_PRIORITY, .sequence = seq, .check_sequence = true,
+        .start_code = 0x00, .data = data, .length = 512,
     };
     return merge_engine_push(port, &in);
 }
@@ -852,7 +869,7 @@ static void test_cancel_merge_again(void)
     CHECK_EQ(out[0], 7);            /* the other port is its own */
 }
 
-/* ---- Output universe slots (after the DMX ports) ------------------------ */
+/* ---- The output universe slot ------------------------------------------- */
 
 static esp_err_t push_wired(uint8_t slot, uint8_t prio, const uint8_t *data)
 {
@@ -865,8 +882,9 @@ static esp_err_t push_wired(uint8_t slot, uint8_t prio, const uint8_t *data)
 
 static void test_output_slot_exists_once_configured(void)
 {
-    uint8_t slot = MERGE_SLOT_OUTPUT(1);
-    CHECK_EQ(slot, CONFIG_DMX_PORTS + 1);
+    uint8_t slot = MERGE_SLOT_OUT;
+    merge_engine_deinit();
+    merge_engine_init();               /* nothing configured yet */
     CHECK_EQ(push_artnet(slot, IP(2, 0, 0, 1), fill(50), 512), ESP_ERR_INVALID_ARG);
     CHECK_EQ(merge_engine_get_output(slot, out), ESP_ERR_INVALID_ARG);
     CHECK(!merge_engine_is_output_active(slot));
@@ -878,9 +896,42 @@ static void test_output_slot_exists_once_configured(void)
     CHECK_EQ(merge_engine_config(MERGE_SLOTS + 1, MERGE_MODE_HTP, 3000), ESP_ERR_INVALID_ARG);
 }
 
+/* Two programs on one computer (Will's relays toggled): two sources, merged
+ * HTP, steady whatever order their packets arrive in */
+static void test_artnet_two_senders_one_ip(void)
+{
+    uint8_t slot = MERGE_SLOT_OUT;
+    uint8_t on[512], off[512];
+    memset(on, 255, sizeof(on));
+    memset(off, 0, sizeof(off));
+    const uint32_t A = (6454u << 8) | 0, B = (51234u << 8) | 0;
+    for (int i = 0; i < 40; i++) {
+        /* each program numbers its own packets */
+        push_artnet_from(slot, IP_A, A, (uint8_t)(10 + i), on);
+        CHECK_EQ(merge_engine_get_output(slot, out), ESP_OK);
+        CHECK_EQ(out[0], 255);
+        push_artnet_from(slot, IP_A, B, (uint8_t)(200 + i), off);
+        CHECK_EQ(merge_engine_get_output(slot, out), ESP_OK);
+        CHECK_EQ(out[0], 255);
+    }
+    merge_stats_t st;
+    merge_engine_get_stats(slot, &st);
+    CHECK_EQ(st.active_sources, 2);
+    CHECK_EQ(st.sequence_drops, 0);
+
+    /* the same port, another Physical (one program, two outputs) */
+    reset();
+    push_artnet_from(slot, IP_A, (6454u << 8) | 1, 1, off);
+    push_artnet_from(slot, IP_A, (6454u << 8) | 2, 1, on);
+    merge_engine_get_output(slot, out);
+    CHECK_EQ(out[0], 255);
+    merge_engine_get_stats(slot, &st);
+    CHECK_EQ(st.active_sources, 2);
+}
+
 static void test_wired_precedence(void)
 {
-    uint8_t slot = MERGE_SLOT_OUTPUT(2);
+    uint8_t slot = MERGE_SLOT_OUT;
     merge_engine_config(slot, MERGE_MODE_HTP, 3000);
     /* wired first: beats sACN at 200 even when lower */
     push_sacn(slot, CID_A, 200, 1, fill(200), 512);
@@ -908,6 +959,7 @@ int main(void)
     RUN(test_invalid_args);
     RUN(test_output_slot_exists_once_configured);
     RUN(test_wired_precedence);
+    RUN(test_artnet_two_senders_one_ip);
     RUN(test_no_source_is_zero);
     RUN(test_short_frame_zero_fills);
     RUN(test_alternate_start_code_ignored);

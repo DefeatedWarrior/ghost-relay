@@ -14,7 +14,7 @@ extern "C" {
  * @brief Art-Net 4 node: ArtDmx receive, ArtPoll/ArtPollReply discovery and
  *        ArtAddress remote programming.
  *
- * The node reports one ArtPollReply per enabled DMX port (Art-Net 4 style,
+ * The node reports one ArtPollReply per enabled port (Art-Net 4 style,
  * BindIndex = port number, NumPorts = 1), so each port can sit on any
  * Net/Sub-Net/Universe. Node/port status is pulled from the application via
  * the status callback each time a reply is built, and ArtAddress commands are
@@ -27,10 +27,9 @@ extern "C" {
 #define ARTNET_PORT              6454
 #define ARTNET_HEADER            "Art-Net\0"
 #define ARTNET_PROTOCOL_VERSION  14
-/* DMX ports, then the output universes (bind index = slot): the same
- * numbering as the merge engine's slots (MERGE_SLOTS) */
-#define ARTNET_OUTPUT_UNIVERSES  4
-#define ARTNET_NODE_PORTS        (BOARD_DMX_PORTS + ARTNET_OUTPUT_UNIVERSES)
+/* Ghost Relay reports one port: its output universe (bind index 1). The DMX
+ * ports send nothing to the network, so they are not reported. */
+#define ARTNET_NODE_PORTS        1
 
 #define ARTNET_OP_POLL           0x2000
 #define ARTNET_OP_POLL_REPLY     0x2100
@@ -214,9 +213,11 @@ typedef void (*artnet_rdm_callback_t)(const artnet_rdm_event_t *ev, void *user_d
 /** ArtSync received from @p source_ip (network byte order) */
 typedef void (*artnet_sync_callback_t)(uint32_t source_ip, void *user_data);
 
+/** ArtDmx. @p sender tells programs on one computer apart: the UDP source
+ * port << 8 | the packet's Physical byte */
 typedef void (*artnet_dmx_callback_t)(uint16_t universe, const uint8_t *data,
                                       uint16_t length, uint8_t sequence,
-                                      uint32_t source_ip, void *user_data);
+                                      uint32_t source_ip, uint32_t sender, void *user_data);
 typedef void (*artnet_status_callback_t)(artnet_node_status_t *status, void *user_data);
 typedef void (*artnet_address_callback_t)(const artnet_address_cmd_t *cmd, void *user_data);
 

@@ -11,8 +11,6 @@
 #include "esp_system.h"
 #include "driver/gpio.h"
 #include "led_manager.h"
-#include "merge_engine.h"
-#include "dmx_tools.h"
 #include "board.h"
 #include "output_driver.h"
 #include "config_manager.h"
@@ -33,16 +31,6 @@ static const char *TAG = "main";
 
 static void network_led(network_state_t state)
 {
-#if CONFIG_NODE_TESTER
-    if (g_app.tester) {
-        /* DMX tester: amber, blinking until the web UI can be reached */
-        bool up = state == NETWORK_ETHERNET_CONNECTED || state == NETWORK_WIFI_STA_CONNECTED ||
-                  state == NETWORK_WIFI_AP_ACTIVE;
-        led_manager_set_custom((rgb_color_t){255, 110, 0},
-                               up ? LED_BEHAVIOR_STATIC : LED_BEHAVIOR_SLOW_BLINK, 0, 3);
-        return;
-    }
-#endif
     switch (state) {
         case NETWORK_ETHERNET_CONNECTED: led_manager_set_state(LED_STATE_ETHERNET_OK); break;
         case NETWORK_WIFI_STA_CONNECTED: led_manager_set_state(LED_STATE_WIFI_STA_OK); break;
@@ -91,7 +79,7 @@ static relay_led_t s_relay_led;
 
 static bool is_relay_unit(void)
 {
-    return outputs_count() > 0 && !g_app.tester;
+    return outputs_count() > 0;
 }
 
 static relay_led_t relay_led_pick(void)
@@ -118,7 +106,11 @@ static void relay_led(bool force)
     relay_led_t l = relay_led_pick();
     if (l == s_relay_led && !force) return;
     s_relay_led = l;
-    led_manager_set_custom(k_relay_led[l].color, k_relay_led[l].behavior, 0, 1);
+    if (l == RLED_IDENTIFY) {   /* full brightness, whatever the LED setting */
+        led_manager_set_custom_full(k_relay_led[l].color, k_relay_led[l].behavior, 0, 1);
+    } else {
+        led_manager_set_custom(k_relay_led[l].color, k_relay_led[l].behavior, 0, 1);
+    }
 }
 
 void app_indicator_tick(void)
@@ -134,7 +126,7 @@ void app_update_indicator(void)
     }
     bool locate = identify_any();
     if (locate) {
-        led_manager_set_custom((rgb_color_t){255, 255, 255}, LED_BEHAVIOR_FAST_BLINK, 0, 1);
+        led_manager_set_custom_full((rgb_color_t){255, 255, 255}, LED_BEHAVIOR_FAST_BLINK, 0, 1);
     } else if (g_app.indicator == 2) {
         led_manager_set_custom((rgb_color_t){0, 0, 0}, LED_BEHAVIOR_STATIC, 0, 1);
     } else {
@@ -208,20 +200,14 @@ static void port_led_task(void *arg)
     }
     for (uint32_t tick = 0;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(100));
-#if CONFIG_NODE_DMX_TOOLS
-        uint8_t tests = dmx_test_active_mask();
-#else
-        uint8_t tests = 0;
-#endif
         bool ident = identify_any();
         for (int p = 0; p < NPORTS; p++) {
             if (k_port_led(p) < 0) continue;
             dmx_port_status_t ds;
             bool on = false;
             if (dmx_handler_get_port_status(p + 1, &ds) == ESP_OK && ds.is_active) {
-                bool data = app_mode_is_input(ds.mode) ? ds.stats.signal_present
-                                                   : (g_app.tester || merge_engine_is_output_active(p + 1));
-                if (ident || g_app.identify[p] || (tests & (1u << p))) {
+                bool data = ds.stats.signal_present;
+                if (ident || g_app.identify[p]) {
                     on = tick & 1;                 /* 5 Hz */
                 } else {
                     on = data || ((tick / 5) & 1); /* solid, or 1 Hz */

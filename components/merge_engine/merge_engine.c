@@ -11,7 +11,6 @@
 #include <string.h>
 #include <inttypes.h>
 #include <stdlib.h>
-#include "board_hw.h"
 
 static const char *TAG = "merge_engine";
 
@@ -36,6 +35,7 @@ typedef struct {
     bool in_use;
     source_protocol_t protocol;
     uint32_t ip;
+    uint32_t sender;           /* Art-Net: UDP port << 8 | Physical (programs on one IP) */
     uint8_t cid[16];
     char name[64];
     uint8_t priority;          /* packet (universe) priority */
@@ -245,7 +245,7 @@ static int find_source(port_ctx_t *ctx, const merge_input_t *in)
         if (!s->in_use || s->protocol != in->protocol) continue;
         if (in->protocol == SOURCE_PROTOCOL_SACN && in->cid) {
             if (memcmp(s->cid, in->cid, 16) == 0) return i;
-        } else if (s->ip == in->source_ip) {
+        } else if (s->ip == in->source_ip && s->sender == in->sender) {
             return i;
         }
     }
@@ -276,11 +276,6 @@ esp_err_t merge_engine_init(void)
     }
     memset(&s_merge, 0, sizeof(s_merge));
     s_merge.initialized = true;
-    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
-        if (board_port_can_output(p) && !ctx_create((uint8_t)p)) {
-            return ESP_ERR_NO_MEM;
-        }
-    }
     ESP_LOGI(TAG, "Merge engine initialised (%d sources/port)", MERGE_MAX_SOURCES);
     return ESP_OK;
 }
@@ -302,8 +297,8 @@ esp_err_t merge_engine_deinit(void)
 
 esp_err_t merge_engine_config(uint8_t port, merge_mode_t mode, uint32_t timeout_ms)
 {
-    /* the one call that creates an output universe's context (main task) */
-    port_ctx_t *ctx = port > CONFIG_DMX_PORTS ? ctx_create(port) : ctx_for(port);
+    /* the one call that creates a slot's context (main task) */
+    port_ctx_t *ctx = ctx_create(port);
     if (!ctx) return ESP_ERR_INVALID_ARG;
     if (mode > MERGE_MODE_DISABLE) return ESP_ERR_INVALID_ARG;
     if (timeout_ms < 500) timeout_ms = 500;
@@ -430,6 +425,7 @@ esp_err_t merge_engine_push(uint8_t port, const merge_input_t *in)
         s->in_use = true;
         s->protocol = in->protocol;
         s->ip = in->source_ip;
+        s->sender = in->sender;
         if (in->cid) memcpy(s->cid, in->cid, 16);
         s->first_seen_us = now;
         s->last_rx_us = now;

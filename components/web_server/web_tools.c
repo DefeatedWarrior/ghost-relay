@@ -1,17 +1,12 @@
 /**
  * @file web_tools.c
- * @brief Web API for diagnostics and DMX tools
+ * @brief Web API for diagnostics
  *
  *   GET  /api/diag/log?pos=N       log text since position N (JSON)
  *   GET  /api/diag/log.txt         whole log buffer (download)
  *   GET  /api/diag/crash           reset reason and crash summary
  *   GET  /api/diag/crash.bin       raw core dump (download, for idf.py coredump-info)
  *   POST /api/diag/crash/clear     delete the stored core dump
- *   GET  /api/tools/test           test pattern state of every port
- *   POST /api/tools/test           {"port":1,"mode":"chase","first":1,"last":512,"level":255,"speed_ms":500}
- *   POST /api/tools/analyzer       {"port":2,"action":"reset"} / {"port":2,"action":"timing","seconds":60}
- *   GET  /api/tools/selftest       loopback self-test result
- *   POST /api/tools/selftest       {"out_port":1,"in_port":2}
  *   GET  /api/system/identify      {"identify_left":s}
  *   POST /api/system/identify      {"seconds":30} (0 = stop)
  */
@@ -68,23 +63,6 @@ static void attachment(httpd_req_t *req, const char *type, const char *filename)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 }
 
-static bool port_is_output(int port)
-{
-    dmx_port_status_t st;
-    return dmx_handler_get_port_status(port, &st) == ESP_OK && st.is_active &&
-           (st.mode == DMX_MODE_OUTPUT || st.mode == DMX_MODE_RDM_MASTER);
-}
-
-void web_test_to_json(cJSON *o, const dmx_test_t *t)
-{
-    if (!o || !t) return;
-    cJSON_AddStringToObject(o, "mode", dmx_test_mode_name(t->mode));
-    cJSON_AddNumberToObject(o, "first", t->first);
-    cJSON_AddNumberToObject(o, "last", t->last);
-    cJSON_AddNumberToObject(o, "level", t->level);
-    cJSON_AddNumberToObject(o, "speed_ms", t->speed_ms);
-}
-
 void web_analysis_to_json(cJSON *o, const dmx_input_analysis_t *a)
 {
     if (!o || !a) return;
@@ -103,10 +81,6 @@ void web_analysis_to_json(cJSON *o, const dmx_input_analysis_t *a)
     cJSON_AddNumberToObject(o, "rdm_packets", a->rdm_packets);
     cJSON_AddNumberToObject(o, "interval_min_ms", a->interval_min_ms);
     cJSON_AddNumberToObject(o, "interval_max_ms", a->interval_max_ms);
-    cJSON_AddBoolToObject(o, "timing_on", a->timing_on);
-    cJSON_AddNumberToObject(o, "timing_left_s", a->timing_left_s);
-    cJSON_AddNumberToObject(o, "break_us", a->break_us);
-    cJSON_AddNumberToObject(o, "mab_us", a->mab_us);
 }
 
 // ============================================================================
@@ -281,182 +255,6 @@ static esp_err_t health_get(httpd_req_t *req)
 }
 
 // ============================================================================
-// Test patterns
-// ============================================================================
-
-static cJSON *tests_json(void)
-{
-    cJSON *arr = cJSON_CreateArray();
-    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
-        dmx_test_t t;
-        bool on = dmx_test_get(p, &t);
-        cJSON *o = cJSON_CreateObject();
-        cJSON_AddNumberToObject(o, "port", p);
-        cJSON_AddBoolToObject(o, "running", on);
-        cJSON_AddBoolToObject(o, "output", port_is_output(p));
-        if (on) web_test_to_json(o, &t);
-        cJSON_AddItemToArray(arr, o);
-    }
-    return arr;
-}
-
-static esp_err_t test_get(httpd_req_t *req)
-{
-    if (!web_require_auth(req)) return ESP_OK;
-    send_ok(req, tests_json());
-    return ESP_OK;
-}
-
-static esp_err_t test_post(httpd_req_t *req)
-{
-    if (!web_require_auth(req)) return ESP_OK;
-    cJSON *body = web_read_json(req);
-    if (!body) return ESP_OK;
-
-    int port = json_int(body, "port", 0);
-    const cJSON *jm = cJSON_GetObjectItemCaseSensitive(body, "mode");
-    int mode = cJSON_IsString(jm) ? dmx_test_mode_from_name(jm->valuestring) : -1;
-    dmx_test_t t = {
-        .mode = (dmx_test_mode_t)(mode < 0 ? 0 : mode),
-        .first = (uint16_t)json_int(body, "first", 1),
-        .last = (uint16_t)json_int(body, "last", 512),
-        .level = (uint8_t)(json_int(body, "level", 255) & 0xFF),
-        .speed_ms = (uint16_t)json_int(body, "speed_ms", 500),
-    };
-    int lvl = json_int(body, "level", 255);
-    cJSON_Delete(body);
-
-    if (port < 1 || port > CONFIG_DMX_PORTS || mode < 0 || lvl < 0 || lvl > 255) {
-        web_send_error(req, 400, "port, mode (off/static/full/chase/ramp) and level 0-255 required");
-        return ESP_OK;
-    }
-    if (t.mode != DMX_TEST_OFF && !port_is_output(port)) {
-        web_send_error(req, 409, "Test patterns need a running output port");
-        return ESP_OK;
-    }
-    if (t.mode != DMX_TEST_OFF && dmx_selftest_running()) {
-        web_send_error(req, 409, "The self-test is running");
-        return ESP_OK;
-    }
-    dmx_test_start(port, &t);
-    send_ok(req, tests_json());
-    return ESP_OK;
-}
-
-// ============================================================================
-// Input analyser
-// ============================================================================
-
-static esp_err_t analyzer_post(httpd_req_t *req)
-{
-    if (!web_require_auth(req)) return ESP_OK;
-    cJSON *body = web_read_json(req);
-    if (!body) return ESP_OK;
-    int port = json_int(body, "port", 0);
-    int seconds = json_int(body, "seconds", 60);
-    const cJSON *ja = cJSON_GetObjectItemCaseSensitive(body, "action");
-    char action[12] = "";
-    if (cJSON_IsString(ja)) snprintf(action, sizeof(action), "%s", ja->valuestring);
-    cJSON_Delete(body);
-
-    if (port < 1 || port > CONFIG_DMX_PORTS) {
-        web_send_error(req, 400, "Invalid port");
-        return ESP_OK;
-    }
-    esp_err_t err;
-    if (strcmp(action, "reset") == 0) {
-        err = dmx_handler_reset_analysis(port);
-    } else if (strcmp(action, "timing") == 0) {
-        err = dmx_handler_measure_timing(port, seconds < 0 ? 0 : (uint32_t)seconds);
-    } else {
-        web_send_error(req, 400, "action must be reset or timing");
-        return ESP_OK;
-    }
-    if (err == ESP_ERR_INVALID_STATE) {
-        web_send_error(req, 409, "The analyser needs a running input port");
-        return ESP_OK;
-    }
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "status", err == ESP_OK ? "ok" : "error");
-    dmx_input_analysis_t an;
-    if (dmx_handler_get_analysis(port, &an) == ESP_OK) {
-        web_analysis_to_json(cJSON_AddObjectToObject(json, "analysis"), &an);
-    }
-    send_ok(req, json);
-    return ESP_OK;
-}
-
-// ============================================================================
-// Self-test
-// ============================================================================
-
-static const char *const k_st_state[] = {"idle", "running", "passed", "failed"};
-
-static esp_err_t selftest_get(httpd_req_t *req)
-{
-    if (!web_require_auth(req)) return ESP_OK;
-    dmx_selftest_result_t r;
-    dmx_selftest_get(&r);
-    cJSON *json = cJSON_CreateObject();
-    cJSON_AddStringToObject(json, "state", r.state <= DMX_SELFTEST_FAILED ? k_st_state[r.state] : "idle");
-    cJSON_AddNumberToObject(json, "out_port", r.out_port);
-    cJSON_AddNumberToObject(json, "in_port", r.in_port);
-    cJSON_AddStringToObject(json, "message", r.message);
-    cJSON_AddNumberToObject(json, "refresh_hz", r.refresh_hz);
-    cJSON_AddNumberToObject(json, "break_us", r.break_us);
-    cJSON_AddNumberToObject(json, "mab_us", r.mab_us);
-    cJSON_AddNumberToObject(json, "errors", r.errors);
-    cJSON *steps = cJSON_AddArrayToObject(json, "steps");
-    for (int k = 0; steps && k < DMX_SELFTEST_PATTERNS; k++) {
-        const dmx_selftest_step_t *s = &r.steps[k];
-        cJSON *o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "name", s->name ? s->name : "");
-        cJSON_AddBoolToObject(o, "done", k < r.steps_done);
-        cJSON_AddBoolToObject(o, "passed", s->passed);
-        cJSON_AddNumberToObject(o, "slots", s->slots);
-        cJSON_AddNumberToObject(o, "mismatches", s->mismatches);
-        cJSON_AddNumberToObject(o, "first_bad", s->first_bad);
-        cJSON_AddNumberToObject(o, "sent", s->sent);
-        cJSON_AddNumberToObject(o, "got", s->got);
-        cJSON_AddItemToArray(steps, o);
-    }
-    send_ok(req, json);
-    return ESP_OK;
-}
-
-static esp_err_t selftest_post(httpd_req_t *req)
-{
-    if (!web_require_auth(req)) return ESP_OK;
-    cJSON *body = web_read_json(req);
-    if (!body) return ESP_OK;
-    int out = json_int(body, "out_port", 1);
-    int in = json_int(body, "in_port", 2);
-    cJSON_Delete(body);
-
-    esp_err_t err = dmx_selftest_start((uint8_t)out, (uint8_t)in);
-    if (err == ESP_ERR_INVALID_ARG) {
-        web_send_error(req, 400, "out_port and in_port must be two different ports");
-        return ESP_OK;
-    }
-    if (err == ESP_ERR_NOT_SUPPORTED) {
-        web_send_error(req, 409, "This port can only receive (it is wired as a DMX thru)");
-        return ESP_OK;
-    }
-    if (err == ESP_ERR_INVALID_STATE) {
-        web_send_error(req, 409, "The self-test is already running");
-        return ESP_OK;
-    }
-    if (err != ESP_OK) {
-        web_send_error(req, 500, "Could not start the self-test");
-        return ESP_OK;
-    }
-    ESP_LOGW(TAG, "Self-test started from the web UI");
-    return selftest_get(req);
-}
-
-// ============================================================================
-// Identify
-// ============================================================================
 
 static esp_err_t identify_reply(httpd_req_t *req)
 {
@@ -504,11 +302,6 @@ void web_tools_register(httpd_handle_t server)
         { .uri = "/api/diag/crash.bin",    .method = HTTP_GET,  .handler = crash_download },
         { .uri = "/api/diag/crash/clear",  .method = HTTP_POST, .handler = crash_clear },
         { .uri = "/api/diag/health",       .method = HTTP_GET,  .handler = health_get },
-        { .uri = "/api/tools/test",        .method = HTTP_GET,  .handler = test_get },
-        { .uri = "/api/tools/test",        .method = HTTP_POST, .handler = test_post },
-        { .uri = "/api/tools/analyzer",    .method = HTTP_POST, .handler = analyzer_post },
-        { .uri = "/api/tools/selftest",    .method = HTTP_GET,  .handler = selftest_get },
-        { .uri = "/api/tools/selftest",    .method = HTTP_POST, .handler = selftest_post },
         { .uri = "/api/system/identify",   .method = HTTP_GET,  .handler = identify_get },
         { .uri = "/api/system/identify",   .method = HTTP_POST, .handler = identify_post },
     };

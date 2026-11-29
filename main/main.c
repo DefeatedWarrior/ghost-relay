@@ -22,17 +22,10 @@
 #include "mdns.h"
 #include "storage_manager.h"
 #include "led_manager.h"
-#include "artnet_transmitter.h"
-#include "sacn_transmitter.h"
 #include "merge_engine.h"
 #include "web_server.h"
-#include "scene_manager.h"
-#include "rdm_bridge.h"
-#include "dmx_tools.h"
-#include "dmx_tester.h"
 #include "serial_setup.h"
 #include "diag.h"
-#include "source_monitor.h"
 #include "board.h"
 #include "output_driver.h"
 #include "app.h"
@@ -88,19 +81,16 @@ static void log_stats(void)
 {
     for (int p = 1; p <= NPORTS; p++) {
         dmx_port_status_t st;
-        merge_stats_t ms;
         if (dmx_handler_get_port_status(p, &st) != ESP_OK || !st.is_active) continue;
-        if (app_mode_is_output(st.mode) && merge_engine_get_stats(p, &ms) == ESP_OK) {
-            ESP_LOGI(TAG, "Port %d out: %" PRIu32 " frames, %" PRIu32 " source(s), %s, "
-                     "seq drops %" PRIu32 ", timeouts %" PRIu32,
-                     p, st.stats.frames_sent, ms.active_sources,
-                     merge_engine_is_output_active(p) ? "live" : "idle",
-                     ms.sequence_drops, ms.source_timeouts);
-        } else {
-            ESP_LOGI(TAG, "Port %d in: %" PRIu32 " frames (%u slots), signal %s, errors %" PRIu32,
-                     p, st.stats.frames_received, st.stats.last_slot_count,
-                     st.stats.signal_present ? "yes" : "no", st.stats.error_count);
-        }
+        ESP_LOGI(TAG, "Port %d in: %" PRIu32 " frames (%u slots), signal %s, errors %" PRIu32,
+                 p, st.stats.frames_received, st.stats.last_slot_count,
+                 st.stats.signal_present ? "yes" : "no", st.stats.error_count);
+    }
+    merge_stats_t ms;
+    if (merge_engine_get_stats(MERGE_SLOT_OUT, &ms) == ESP_OK) {
+        ESP_LOGI(TAG, "Output universe: %" PRIu32 " source(s), %s, seq drops %" PRIu32 ", timeouts %" PRIu32,
+                 ms.active_sources, merge_engine_is_output_active(MERGE_SLOT_OUT) ? "live" : "idle",
+                 ms.sequence_drops, ms.source_timeouts);
     }
     artnet_stats_t as;
 #if CONFIG_NODE_SACN
@@ -179,10 +169,6 @@ void app_main(void)
         ESP_LOGE(TAG, "Out of memory");
         esp_restart();
     }
-    for (int i = 0; i < NPORTS; i++) {
-        g_app.route[i].mode = DMX_MODE_DISABLED;
-        g_app.route[i].artnet_backup = -1;
-    }
 
     ESP_ERROR_CHECK(storage_init());
     ESP_ERROR_CHECK(config_init());
@@ -190,34 +176,14 @@ void app_main(void)
     app_power_reset_begin();   /* 5 quick power-ups: factory reset (restarts) */
     config_t *config = config_get();
     ESP_LOGI(TAG, "Node \"%s\"", config->node_info.short_name);
-#if CONFIG_NODE_TESTER
-    /* DMX tester mode is chosen once, here: the web UI saves it and restarts */
-    g_app.tester = config->tester.enabled;
-    if (dmx_tester_init(g_app.tester) != ESP_OK) {
-        ESP_LOGE(TAG, "Not enough memory for DMX tester mode, starting as a node");
-        g_app.tester = false;
-        dmx_tester_init(false);
-    }
-    if (g_app.tester) {
-        ESP_LOGW(TAG, "DMX TESTER MODE: Art-Net, sACN, RDM bridge and scenes are off");
-    }
-#endif
-
+    led_manager_set_brightness(config_get()->node_info.led_brightness);   /* before the boot colour */
     ESP_ERROR_CHECK(led_manager_init());
     led_manager_set_state(LED_STATE_BOOT);
 
-    /* Merge engine before the DMX ports: output tasks pull from it.
-     * Scenes before the first apply (failsafe / power-on scenes). */
+    /* Merge engine before the DMX ports: wired DMX feeds it */
     ESP_ERROR_CHECK(merge_engine_init());
-#if CONFIG_NODE_SCENES
-    ESP_ERROR_CHECK(scene_manager_init());
-#endif
     ESP_ERROR_CHECK(dmx_handler_init());
-#if CONFIG_NODE_DMX_TOOLS
-    dmx_selftest_set_restore_callback(app_selftest_restore, NULL);
-#endif
     for (int p = 1; p <= NPORTS; p++) {
-        dmx_handler_set_frame_source(p, app_dmx_frame_source, NULL);
         dmx_handler_register_rx_callback(p, app_on_dmx_input, NULL);
         dmx_handler_register_loss_callback(p, app_on_dmx_loss, NULL);
 #if CONFIG_NODE_RDM
@@ -230,13 +196,6 @@ void app_main(void)
     make_hostname(config->node_info.short_name, hostname, sizeof(hostname));
     ESP_ERROR_CHECK(network_init());   /* starts lwIP: no socket() before this */
 
-    if (!g_app.tester) {
-        ESP_ERROR_CHECK(artnet_transmitter_init());
-#if CONFIG_NODE_SACN
-        ESP_ERROR_CHECK(sacn_transmitter_init(config->node_info.short_name));
-#endif
-    }
-
     network_set_hostname(hostname);
     network_register_state_callback(app_network_state_changed, NULL);
     ESP_ERROR_CHECK(network_start_with_fallback());
@@ -244,45 +203,24 @@ void app_main(void)
     start_mdns(config, hostname);
 #endif
 
-    /* Tester mode is not a node: no Art-Net / sACN socket at all, so
-     * nothing is received and controllers don't see it (no ArtPollReply) */
-    if (!g_app.tester) {
-        srcmon_reset();   /* before the receivers: they report every sender */
-        ESP_ERROR_CHECK(artnet_receiver_init());
-        ESP_ERROR_CHECK(artnet_receiver_set_callback(app_on_artnet_dmx, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_set_status_callback(app_artnet_status, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_set_address_callback(app_artnet_address, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_set_sync_callback(app_on_artnet_sync, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_set_poll_reply_callback(app_on_artnet_poll_reply, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_set_ipprog_callback(app_on_artnet_ipprog, NULL));
-        ESP_ERROR_CHECK(artnet_receiver_start());
-        /* ArtDmx we send uses UDP source port 6454, as the spec requires */
-        artnet_transmitter_use_socket(artnet_receiver_get_socket());
-
+    ESP_ERROR_CHECK(artnet_receiver_init());
+    ESP_ERROR_CHECK(artnet_receiver_set_callback(app_on_artnet_dmx, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_set_status_callback(app_artnet_status, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_set_address_callback(app_artnet_address, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_set_sync_callback(app_on_artnet_sync, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_set_poll_reply_callback(app_on_artnet_poll_reply, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_set_ipprog_callback(app_on_artnet_ipprog, NULL));
+    ESP_ERROR_CHECK(artnet_receiver_start());
 #if CONFIG_NODE_SACN
-        ESP_ERROR_CHECK(sacn_receiver_init());
-        sacn_receiver_set_local_cid(sacn_transmitter_get_cid());
-        ESP_ERROR_CHECK(sacn_receiver_set_callback(app_on_sacn_dmx, NULL));
-        ESP_ERROR_CHECK(sacn_receiver_set_sync_callback(app_on_sacn_sync, NULL));
-        ESP_ERROR_CHECK(sacn_receiver_set_discovery_callback(app_on_sacn_discovery, NULL));
-        ESP_ERROR_CHECK(sacn_receiver_start());
+    ESP_ERROR_CHECK(sacn_receiver_init());
+    ESP_ERROR_CHECK(sacn_receiver_set_callback(app_on_sacn_dmx, NULL));
+    ESP_ERROR_CHECK(sacn_receiver_set_sync_callback(app_on_sacn_sync, NULL));
+    ESP_ERROR_CHECK(sacn_receiver_start());
 #endif
-    }
 
     /* DMX ports, merge settings and sACN subscriptions */
     app_outputs_start();   /* before the first apply: it hands the outputs their settings */
     app_apply_config();
-    if (!g_app.tester) {
-#if CONFIG_NODE_SCENES
-        app_start_power_on_scenes();
-#endif
-#if CONFIG_NODE_RDM
-        /* RDM over Art-Net: discovers RDM ports once they are running */
-        if (rdm_bridge_start() != ESP_OK) {
-            ESP_LOGE(TAG, "RDM bridge failed to start");
-        }
-#endif
-    }
 
     config_register_change_callback(app_config_changed, NULL);
     /* Outputs routes answer 404 on a unit without outputs */
@@ -328,8 +266,7 @@ void app_main(void)
     for (;;) {
         esp_task_wdt_reset();
         EventBits_t bits = xEventGroupWaitBits(g_app.events,
-                                               EV_APPLY | EV_SAVE | EV_NET | EV_FAILREC |
-                                               EV_TAKEOVER | EV_NETCFG,
+                                               EV_APPLY | EV_SAVE | EV_NET | EV_NETCFG,
                                                pdTRUE, pdFALSE, pdMS_TO_TICKS(1000));
         if (bits & EV_SAVE) {
             config_save();
@@ -340,14 +277,6 @@ void app_main(void)
         if (bits & EV_NET) {
             app_on_network_up();
         }
-#if CONFIG_NODE_SCENES
-        if (bits & EV_FAILREC) {
-            app_record_failsafe_scenes();
-        }
-        if ((bits & EV_TAKEOVER) || g_app.startup_mask) {
-            app_release_power_on_scenes();
-        }
-#endif
         if (bits & EV_NETCFG) {
             vTaskDelay(pdMS_TO_TICKS(IPPROG_APPLY_DELAY_MS));
             network_supervisor_reconfigure();
@@ -364,18 +293,8 @@ void app_main(void)
         app_indicator_tick();
 
 #if CONFIG_NODE_SACN
-        sacn_transmitter_tick();
         app_update_sacn_groups();   /* follow sync universes as sources come and go */
 #endif
-        /* Input ports sending to "the nodes that use the universe": keep the
-         * node list fresh (ArtPoll, at most every ARTNET_SELF_POLL_MS) */
-        for (int p = 0; p < NPORTS; p++) {
-            if (!g_app.tester && app_mode_is_input(g_app.route[p].mode) &&
-                g_app.route[p].send_to == SEND_TO_NODES) {
-                artnet_receiver_poll_network();
-                break;
-            }
-        }
 
         int64_t now = esp_timer_get_time();
         app_boot_guard_tick();

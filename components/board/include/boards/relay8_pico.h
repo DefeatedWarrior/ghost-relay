@@ -50,10 +50,9 @@
 /* No W5500: no BOARD_ETH_* pins (Kconfig does not select BOARD_HAS_W5500) */
 
 /* Never sends DMX frames (passive thru): disabled, DMX input, RDM responder.
- * Starts as an RDM responder that sends nothing to the network. */
+ * Starts as an RDM responder. */
 #define BOARD_DMX_MODES         { BOARD_MODES_RECEIVE }
 #define BOARD_DMX_DEFAULT_MODE  { BOARD_MODE_RDM_RESPONDER }
-#define BOARD_DMX_DEFAULT_SEND_TO { BOARD_SEND_TO_NONE }
 
 #define BOARD_RELAY_DRIVER      BOARD_RELAY_GPIO
 #define BOARD_RELAY_COUNT       8

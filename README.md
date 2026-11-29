@@ -11,8 +11,10 @@ Ghost Relay is Will's relay firmware, built on his own
 
 ## Status
 
-**Stage 1: relay output for `relay8-pico`, written, built and host-tested.
-Nothing in this repository has run on relay hardware yet.** The bench
+**Stage 1: relay output for `relay8-pico`, written, built and host-tested,
+then stripped down to a simple receiver (one universe, one page). Stage 1
+was flashed once on Will's unit; the strip-down has not run on hardware
+yet.** The bench
 checks still to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
 
 | Stage | What it adds | State |
@@ -23,9 +25,14 @@ checks still to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
 | 3 | Ethernet (W5500, LAN8720), I2C and shift-register relay drivers, ready-made boards | not started |
 | 4 | Plugins and sensor nodes | not started |
 
-On `relay8-pico` the DMX in and out connectors are wired straight through,
-so that port can only be disabled, a DMX input or an RDM responder (the
-default). It never sends DMX; RDM replies are the only time it transmits.
+Ghost Relay only receives: Art-Net, sACN and wired DMX drive the relays on
+one universe from one start address. No board sends DMX or re-sends data to
+the network. A DMX port can be off, a DMX input or an RDM responder (the
+default); RDM replies are the only time it transmits. On `relay8-pico` the
+DMX in and out connectors are wired straight through.
+
+Firmware updates: System → Firmware update on the web page, with the
+`*-ota.bin` image (not a full or factory image).
 
 ## First target: `relay8-pico`
 
@@ -73,8 +80,8 @@ Ghost Relay's own line beside it.
 - **Ghostlight Node firmware** (Will's own project):
   [DefeatedWarrior/ghostlight-node-firmware](https://github.com/DefeatedWarrior/ghostlight-node-firmware),
   MIT licence. Ghost Relay started as an unmodified copy of version 1.2.1 at
-  commit `80ee490c34d73a9f3f4c4f2a9015a72b682de308`. The network receivers
-  and transmitters, merge engine, DMX/RDM handler, network manager, web
+  commit `80ee490c34d73a9f3f4c4f2a9015a72b682de308`. The network receivers,
+  merge engine, DMX/RDM handler, network manager, web
   server, diagnostics, tests and build tools all come from it.
 - **esp_dmx** by Mitch Weisbrod, MIT licence
   ([`components/esp_dmx/LICENSE`](components/esp_dmx/LICENSE)). Vendored

@@ -29,7 +29,6 @@ extern "C" {
 #endif
 
 #define OUTPUT_MAX             16
-#define OUTPUT_UNIVERSES_MAX    4
 #define OUTPUT_TEST_MS      30000   /* a web test value or "all off" lasts this long */
 
 #define OUTPUT_ON_LEVEL_DEFAULT   128
@@ -152,37 +151,29 @@ void output_engine_status(const output_engine_t *e, uint8_t ch, output_status_t 
 uint32_t output_engine_next_ms(const output_engine_t *e, uint32_t now_ms);
 
 // ============================================================================
-// Patch: which universe and address each channel follows
+// Patch: which address of the output universe each channel follows
 // ============================================================================
 
 typedef enum {
-    OUTPUT_PATCH_CONSECUTIVE = 0,   /* channel n at start + offset on one universe */
-    OUTPUT_PATCH_CUSTOM,            /* universe and address per channel */
+    OUTPUT_PATCH_CONSECUTIVE = 0,   /* channel n at start + offset */
+    OUTPUT_PATCH_CUSTOM,            /* an address per channel */
 } output_patch_mode_t;
 
 typedef struct {
-    uint8_t universe;               /* output universe 1..OUTPUT_UNIVERSES_MAX, 0 = not patched */
-    uint16_t address;               /* 1..512 */
-} output_patch_entry_t;
-
-typedef struct {
     uint8_t mode;                   /* output_patch_mode_t */
-    uint8_t universe;               /* consecutive */
     uint16_t start;                 /* consecutive: address of channel 1 */
-    output_patch_entry_t custom[OUTPUT_MAX];
+    uint16_t custom[OUTPUT_MAX];    /* custom: address 1..512, 0 = not patched */
 } output_patch_t;
 
 /** Addresses channel @p ch takes (2 for a 16-bit level, else 1) */
 uint8_t output_channel_width(const output_channel_config_t *c);
 /** DMX footprint of the consecutive patch: every channel's width added up */
 uint16_t output_patch_footprint(const output_engine_config_t *cfg);
-/** Where each channel reads from */
+/** The address each channel reads (0 = not patched) */
 void output_patch_resolve(const output_patch_t *p, const output_engine_config_t *cfg,
-                          output_patch_entry_t out[OUTPUT_MAX]);
-/** Clamp: start so every channel fits, addresses 1..(513 - width); true if changed */
+                          uint16_t out[OUTPUT_MAX]);
+/** Clamp: start so every channel fits, addresses 0 or 1..(513 - width); true if changed */
 bool output_patch_sanitize(output_patch_t *p, const output_engine_config_t *cfg);
-/** Bit u-1 set for every universe u some channel follows */
-uint8_t output_patch_universes(const output_patch_t *p, const output_engine_config_t *cfg);
 
 /* Names used in JSON */
 const char *output_kind_name(uint8_t kind);

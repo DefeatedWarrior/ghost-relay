@@ -61,10 +61,6 @@
 #include "artnet_receiver.h"
 #include "sacn_receiver.h"
 #include "merge_engine.h"
-#include "scene_manager.h"
-#include "dmx_tools.h"
-#include "dmx_tester.h"
-#include "port_rules.h"
 #include "web_internal.h"
 #include "web_stream.h"
 #include "fw_tag.h"
@@ -151,9 +147,6 @@ static esp_err_t api_network_wifi_connect_handler(httpd_req_t *req);
 static esp_err_t api_network_ap_off_handler(httpd_req_t *req);
 static bool port_levels(int port, uint8_t data[512], bool *input);
 static esp_err_t api_ports_status_handler(httpd_req_t *req);
-static esp_err_t api_port_config_get_handler(httpd_req_t *req);
-static esp_err_t api_port_blackout_handler(httpd_req_t *req);
-static esp_err_t api_port_dmx_handler(httpd_req_t *req);
 static esp_err_t api_system_info_handler(httpd_req_t *req);
 static esp_err_t api_system_stats_handler(httpd_req_t *req);
 static esp_err_t api_system_restart_handler(httpd_req_t *req);
@@ -162,15 +155,6 @@ static esp_err_t api_system_safe_mode_leave_handler(httpd_req_t *req);
 static esp_err_t api_system_factory_reset_handler(httpd_req_t *req);
 static esp_err_t api_system_ota_handler(httpd_req_t *req);
 static esp_err_t api_system_firmware_rollback_handler(httpd_req_t *req);
-static esp_err_t api_rdm_discover_handler(httpd_req_t *req);
-static esp_err_t api_rdm_identify_handler(httpd_req_t *req);
-static esp_err_t api_scenes_list_handler(httpd_req_t *req);
-static esp_err_t api_scenes_record_handler(httpd_req_t *req);
-static esp_err_t api_scenes_playback_handler(httpd_req_t *req);
-static esp_err_t api_scenes_delete_handler(httpd_req_t *req);
-static esp_err_t api_scenes_release_handler(httpd_req_t *req);
-static esp_err_t api_rdm_devices_handler(httpd_req_t *req);
-static esp_err_t api_rdm_address_handler(httpd_req_t *req);
 static esp_err_t ws_handler(httpd_req_t *req);
 static esp_err_t root_handler(httpd_req_t *req);
 static esp_err_t js_main_handler(httpd_req_t *req);
@@ -178,7 +162,6 @@ static esp_err_t js_main_handler(httpd_req_t *req);
 // Helper functions
 static void send_json_response(httpd_req_t *req, cJSON *json, int status);
 static void send_error_response(httpd_req_t *req, int status, const char *message);
-static int get_port_from_uri(const char *uri);
 static bool require_auth(httpd_req_t *req);
 static bool require_auth_page(httpd_req_t *req);
 static bool ws_token_ok(httpd_req_t *req);
@@ -237,7 +220,7 @@ esp_err_t web_server_init(const web_server_config_t *config)
         server_state.config.max_connections = WEB_SERVER_MAX_CONNECTIONS;
         server_state.config.stack_size_kb = 8;
         server_state.config.task_priority = 5;
-        server_state.config.enable_websocket = true;
+        server_state.config.enable_websocket = false;   /* no level stream: the page polls /api/outputs */
     }
     
     // Create WebSocket mutex
@@ -295,8 +278,7 @@ esp_err_t web_server_start(void)
     // /api/network/wifi-scan + /api/ports/* x6 + /api/system/* x5 +
     // /api/rdm/discover + /api/rdm/identify + /api/scenes x3 (list/record/playback) +
     // /api/scenes/1..16 DELETE x16 + /ws = 43 routes → use 48 for headroom.
-    config.max_uri_handlers = 77 + 3 * CONFIG_DMX_PORTS + WEB_TESTER_ROUTES + WEB_SIGNAL_ROUTES +
-                              WEB_OUTPUTS_ROUTES;
+    config.max_uri_handlers = 32 + WEB_SIGNAL_ROUTES + WEB_OUTPUTS_ROUTES;
 
     // Remove WebSocket clients whenever their socket closes (browser tab
     // closed, WiFi dropped, LRU purge) - not only on a CLOSE frame.
@@ -369,28 +351,9 @@ esp_err_t web_server_start(void)
     };
     httpd_register_uri_handler(server_state.server, &ports_status_uri);
     
-    // Explicit per-port routes replace wildcards.
-    // Wildcards require uri_match_fn = httpd_uri_match_wildcard which breaks
-    // all exact-path routes in ESP-IDF 5.2.x.
-    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
-        static char uris[CONFIG_DMX_PORTS][3][32];
-        snprintf(uris[p - 1][0], sizeof(uris[0][0]), "/api/ports/%d/config", p);
-        snprintf(uris[p - 1][1], sizeof(uris[0][0]), "/api/ports/%d/blackout", p);
-        snprintf(uris[p - 1][2], sizeof(uris[0][0]), "/api/ports/%d/dmx", p);
-        const httpd_uri_t r[] = {
-            { .uri = uris[p - 1][0], .method = HTTP_GET,  .handler = api_port_config_get_handler },
-            { .uri = uris[p - 1][1], .method = HTTP_POST, .handler = api_port_blackout_handler },
-            { .uri = uris[p - 1][2], .method = HTTP_GET,  .handler = api_port_dmx_handler },
-        };
-        for (size_t i = 0; i < sizeof(r) / sizeof(r[0]); i++) {
-            httpd_register_uri_handler(server_state.server, &r[i]);
-        }
-    }
-
-    /* Diagnostics and DMX tools (web_tools.c), DMX tester (web_tester.c) */
+    /* Diagnostics (web_tools.c), captive portal (web_signal.c) */
     web_tools_register(server_state.server);
-    web_tester_register(server_state.server);
-    web_signal_register(server_state.server);   /* signal check, captive portal */
+    web_signal_register(server_state.server);
     web_outputs_register(server_state.server);  /* relays and other outputs */
 
     // System APIs
@@ -450,22 +413,6 @@ esp_err_t web_server_start(void)
     };
     httpd_register_uri_handler(server_state.server, &system_ota_uri);
 
-    httpd_uri_t rdm_discover_uri = {
-        .uri = "/api/rdm/discover",
-        .method = HTTP_POST,
-        .handler = api_rdm_discover_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &rdm_discover_uri);
-
-    httpd_uri_t rdm_identify_uri = {
-        .uri = "/api/rdm/identify",
-        .method = HTTP_POST,
-        .handler = api_rdm_identify_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &rdm_identify_uri);
-
     // Network WiFi scan
     httpd_uri_t network_wifi_scan_uri = {
         .uri = "/api/network/wifi-scan",
@@ -491,77 +438,6 @@ esp_err_t web_server_start(void)
         .user_ctx = NULL
     };
     httpd_register_uri_handler(server_state.server, &firmware_rollback_uri);
-
-    // Scene manager
-    httpd_uri_t scenes_list_uri = {
-        .uri = "/api/scenes",
-        .method = HTTP_GET,
-        .handler = api_scenes_list_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &scenes_list_uri);
-
-    httpd_uri_t scenes_record_uri = {
-        .uri = "/api/scenes/record",
-        .method = HTTP_POST,
-        .handler = api_scenes_record_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &scenes_record_uri);
-
-    httpd_uri_t scenes_playback_uri = {
-        .uri = "/api/scenes/playback",
-        .method = HTTP_POST,
-        .handler = api_scenes_playback_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &scenes_playback_uri);
-
-    // DELETE /api/scenes/1 .. /api/scenes/16 — register individual scene delete URIs
-    // We use a single handler that parses the trailing integer from the URI.
-    // Register one wildcard-style approach: explicit per-id is impractical (16 slots).
-    // Instead register once with a path that the handler will dispatch.
-    // Note: we reuse the scenes_delete handler via a single catch-all delete route.
-    // Because wildcard matching is disabled globally, we register
-    // /api/scenes/delete as an alternative POST endpoint in addition to
-    // storing the scene ID in the body, and ALSO register explicit DELETE
-    // routes for IDs 1-16.
-    for (int sid = 1; sid <= SCENE_MAX_COUNT; sid++) {
-        static char scene_delete_uris[SCENE_MAX_COUNT][32];
-        snprintf(scene_delete_uris[sid - 1], sizeof(scene_delete_uris[0]),
-                 "/api/scenes/%d", sid);
-        httpd_uri_t del_uri = {
-            .uri     = scene_delete_uris[sid - 1],
-            .method  = HTTP_DELETE,
-            .handler = api_scenes_delete_handler,
-            .user_ctx = NULL
-        };
-        httpd_register_uri_handler(server_state.server, &del_uri);
-    }
-
-    httpd_uri_t scenes_release_uri = {
-        .uri = "/api/scenes/release",
-        .method = HTTP_POST,
-        .handler = api_scenes_release_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &scenes_release_uri);
-
-    httpd_uri_t rdm_devices_uri = {
-        .uri = "/api/rdm/devices",
-        .method = HTTP_GET,
-        .handler = api_rdm_devices_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &rdm_devices_uri);
-
-    httpd_uri_t rdm_address_uri = {
-        .uri = "/api/rdm/address",
-        .method = HTTP_POST,
-        .handler = api_rdm_address_handler,
-        .user_ctx = NULL
-    };
-    httpd_register_uri_handler(server_state.server, &rdm_address_uri);
 
     // Login / first-run setup
     const httpd_uri_t auth_uris[] = {
@@ -1107,13 +983,10 @@ static esp_err_t api_ports_status_handler(httpd_req_t *req)
     server_state.total_requests++;
     if (!require_auth(req)) return ESP_OK;
 
-    config_t *cfg = config_get();
+    /* The DMX ports (wired in, RDM responder); port 1's entry also lists the
+     * sources of the output universe ("sources") */
     cJSON *json = cJSON_CreateArray();
-    static const char *proto_names[] = {"artnet", "sacn", "artnet+sacn(artnet wins)",
-                                        "artnet+sacn(sacn wins)", "artnet+sacn"};
-
     for (uint8_t p = 1; p <= CONFIG_DMX_PORTS; p++) {
-        const port_config_t *pc = config_port(cfg, p);
         dmx_port_status_t st;
         if (dmx_handler_get_port_status(p, &st) != ESP_OK) continue;
 
@@ -1121,50 +994,21 @@ static esp_err_t api_ports_status_handler(httpd_req_t *req)
         cJSON_AddNumberToObject(o, "port", p);
         cJSON_AddBoolToObject(o, "active", st.is_active);
         cJSON_AddNumberToObject(o, "mode", st.mode);
-        cJSON_AddNumberToObject(o, "universe", pc->universe_primary);
-        cJSON_AddNumberToObject(o, "artnet_universe", pc->universe_primary);
-        cJSON_AddNumberToObject(o, "sacn_universe", pc->sacn_universe);
-        cJSON_AddStringToObject(o, "protocol",
-                                pc->protocol_mode <= PROTOCOL_MERGE_BOTH ? proto_names[pc->protocol_mode] : "?");
-        cJSON_AddNumberToObject(o, "frames_sent", st.stats.frames_sent);
         cJSON_AddNumberToObject(o, "frames_received", st.stats.frames_received);
         cJSON_AddNumberToObject(o, "errors", st.stats.error_count);
         cJSON_AddBoolToObject(o, "signal", st.stats.signal_present);
         cJSON_AddNumberToObject(o, "slots", st.stats.last_slot_count);
-        cJSON_AddBoolToObject(o, "rdm_available", st.rdm_available);
-        cJSON_AddBoolToObject(o, "rdm_discovering", st.rdm_discovering);
-        cJSON_AddNumberToObject(o, "rdm_devices", st.rdm_device_count);
-        cJSON_AddBoolToObject(o, "rdm_list_full", st.rdm_list_full);
-        cJSON_AddBoolToObject(o, "rdm_tod_valid", st.rdm_tod_valid);
-        cJSON_AddBoolToObject(o, "output_active", merge_engine_is_output_active(p));
-        merge_sync_t sync = merge_engine_get_sync_state(p);
-        cJSON_AddStringToObject(o, "sync", sync == MERGE_SYNC_ARTNET ? "artnet" :
-                                           sync == MERGE_SYNC_SACN ? "sacn" : "none");
-        cJSON_AddNumberToObject(o, "scene", scene_active(p));
-        cJSON_AddBoolToObject(o, "failsafe", merge_engine_in_failsafe(p));
-        if (dmx_tester_enabled()) {
-            cJSON_AddStringToObject(o, "tester_role", config_tester_role_name(cfg->tester.ports[p - 1].role));
-        }
-        dmx_output_timing_t tm;
-        if (dmx_handler_get_output_timing(p, &tm) == ESP_OK) {
-            cJSON *t = cJSON_AddObjectToObject(o, "timing");
-            cJSON_AddNumberToObject(t, "rate_hz", tm.rate_hz);
-            cJSON_AddNumberToObject(t, "break_us", tm.break_us);
-            cJSON_AddNumberToObject(t, "mab_us", tm.mab_us);
-            cJSON_AddNumberToObject(t, "slots", tm.slots);
-        }
-        dmx_test_t test;
-        if (dmx_test_get(p, &test)) {
-            cJSON *t = cJSON_AddObjectToObject(o, "test");
-            web_test_to_json(t, &test);
-        }
+        cJSON_AddNumberToObject(o, "rdm_start_address", dmx_handler_get_start_address(p));
         dmx_input_analysis_t an;
         if (dmx_handler_get_analysis(p, &an) == ESP_OK) {
             web_analysis_to_json(cJSON_AddObjectToObject(o, "analysis"), &an);
         }
-
+        if (p != 1) {
+            cJSON_AddItemToArray(json, o);
+            continue;
+        }
         merge_source_info_t src[MERGE_MAX_SOURCES];
-        uint8_t n = merge_engine_get_sources(p, src, MERGE_MAX_SOURCES);
+        uint8_t n = merge_engine_get_sources(MERGE_SLOT_OUT, src, MERGE_MAX_SOURCES);
         cJSON *arr = cJSON_AddArrayToObject(o, "sources");
         for (uint8_t i = 0; arr && i < n; i++) {
             cJSON *so = cJSON_CreateObject();
@@ -1190,68 +1034,6 @@ static esp_err_t api_ports_status_handler(httpd_req_t *req)
     send_json_response(req, json, 200);
     cJSON_Delete(json);
 
-    return ESP_OK;
-}
-
-/**
- * @brief GET /api/ports/{id}/config - Get port configuration
- */
-static esp_err_t api_port_config_get_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    int port = get_port_from_uri(req->uri);
-    if (port < 1 || port > CONFIG_DMX_PORTS) {
-        send_error_response(req, 400, "Invalid port number");
-        return ESP_OK;
-    }
-
-    cJSON *json = config_port_to_json(config_port(config_get(), port));
-    cJSON_AddNumberToObject(json, "port", port);
-    
-    send_json_response(req, json, 200);
-    cJSON_Delete(json);
-    
-    return ESP_OK;
-}
-
-/**
- * @brief POST /api/ports/{id}/blackout - Blackout port
- */
-static esp_err_t api_port_blackout_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    int port = get_port_from_uri(req->uri);
-    if (port < 1 || port > CONFIG_DMX_PORTS) {
-        send_error_response(req, 400, "Invalid port number");
-        return ESP_OK;
-    }
-
-    // Blackout the wire, not just the fallback buffer: drop network sources,
-    // release any scene/local levels and zero the merged output. New network
-    // data takes over again as soon as it arrives.
-    scene_release(port, 0);
-    esp_err_t ret = merge_engine_blackout(port);
-    if (dmx_tester_enabled()) {
-        dmx_tester_fill(port, 1, 512, 0);   /* tester: the levels it sends */
-    }
-    
-    cJSON *json = cJSON_CreateObject();
-    if (ret == ESP_OK) {
-        cJSON_AddStringToObject(json, "status", "ok");
-        cJSON_AddNumberToObject(json, "port", port);
-        send_json_response(req, json, 200);
-    } else {
-        cJSON_AddStringToObject(json, "status", "error");
-        cJSON_AddStringToObject(json, "message", "Blackout failed");
-        send_json_response(req, json, 500);
-    }
-    
-    cJSON_Delete(json);
-    
     return ESP_OK;
 }
 
@@ -1289,17 +1071,8 @@ static esp_err_t api_system_info_handler(httpd_req_t *req)
         cJSON_AddBoolToObject(feat, "ethernet", WEB_HAS(CONFIG_NODE_ETHERNET));
         cJSON_AddBoolToObject(feat, "sacn", WEB_HAS(CONFIG_NODE_SACN));
         cJSON_AddBoolToObject(feat, "rdm", WEB_HAS(CONFIG_NODE_RDM));
-        cJSON_AddBoolToObject(feat, "scenes", WEB_HAS(CONFIG_NODE_SCENES));
-        cJSON_AddBoolToObject(feat, "dmx_tools", WEB_HAS(CONFIG_NODE_DMX_TOOLS));
         cJSON_AddBoolToObject(feat, "web_log", WEB_HAS(CONFIG_NODE_WEB_LOG));
         cJSON_AddBoolToObject(feat, "mdns", WEB_HAS(CONFIG_NODE_MDNS));
-        cJSON_AddBoolToObject(feat, "tester", WEB_HAS(CONFIG_NODE_TESTER));
-    }
-    cJSON *tst = cJSON_AddObjectToObject(json, "tester");
-    if (tst) {
-        cJSON_AddBoolToObject(tst, "available", WEB_HAS(CONFIG_NODE_TESTER));
-        cJSON_AddBoolToObject(tst, "enabled", dmx_tester_enabled());          /* running now */
-        cJSON_AddBoolToObject(tst, "next_boot", config_get()->tester.enabled);
     }
     cJSON_AddStringToObject(json, "idf_version", esp_get_idf_version());
     cJSON_AddStringToObject(json, "partition", running ? running->label : "?");
@@ -1575,199 +1348,6 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
 }
 
 /**
- * @brief POST /api/rdm/discover - Start a full RDM discovery on every RDM port
- *
- * Returns {"started":[ports]} at once. Every request shares one web server
- * task, and a discovery of many fixtures takes far longer than a request
- * should hold it, so the page follows rdm_discovering in /api/ports/status
- * and then reads /api/rdm/devices.
- */
-static esp_err_t api_rdm_discover_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    cJSON *json = cJSON_CreateObject();
-    cJSON *started = cJSON_AddArrayToObject(json, "started");
-    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
-        if (!dmx_handler_rdm_available(p)) continue;
-        /* A background pass may be running: stop it (the list is kept; it
-         * ends within one RDM transaction) and do the full one asked for */
-        if (dmx_handler_rdm_is_discovering(p)) {
-            dmx_handler_rdm_abort_discovery(p);
-            dmx_handler_rdm_wait_discovery(p, 2000);
-        }
-        if (dmx_handler_rdm_discover(p) == ESP_OK) {
-            cJSON_AddItemToArray(started, cJSON_CreateNumber(p));
-        }
-    }
-    web_send_json(req, json, 202);
-    return ESP_OK;
-}
-
-/* A port's devices as JSON array items, one at a time: built as one document,
- * a full list takes about 1 KB of internal RAM per device. */
-static esp_err_t send_rdm_devices(httpd_req_t *req, int p, bool *first)
-{
-    dmx_port_status_t st;
-    if (dmx_handler_get_port_status(p, &st) != ESP_OK || st.rdm_device_count == 0) return ESP_OK;
-    size_t count = st.rdm_device_count;
-    rdm_device_t *devices = malloc(sizeof(rdm_device_t) * count);
-    if (!devices) return ESP_ERR_NO_MEM;
-    esp_err_t err = ESP_OK;
-    if (dmx_handler_get_rdm_devices(p, devices, &count) == ESP_OK) {
-        for (size_t i = 0; i < count && err == ESP_OK; i++) {
-            cJSON *d = cJSON_CreateObject();
-            char uid_str[32];
-            snprintf(uid_str, sizeof(uid_str), "%04x:%08lx",
-                     devices[i].uid.man_id, (unsigned long)devices[i].uid.dev_id);
-            cJSON_AddNumberToObject(d, "port", p);
-            cJSON_AddStringToObject(d, "uid", uid_str);
-            cJSON_AddStringToObject(d, "label",
-                devices[i].device_label[0] ? devices[i].device_label : "(none)");
-            cJSON_AddNumberToObject(d, "dmx_address", devices[i].dmx_start_address);
-            cJSON_AddStringToObject(d, "manufacturer",
-                devices[i].manufacturer_label[0] ? devices[i].manufacturer_label : "(unknown)");
-            cJSON_AddNumberToObject(d, "model", devices[i].device_model);
-            cJSON_AddStringToObject(d, "model_description", devices[i].device_model_desc);
-            cJSON_AddStringToObject(d, "software", devices[i].software_label);
-            cJSON_AddNumberToObject(d, "footprint", devices[i].dmx_footprint);
-            cJSON_AddNumberToObject(d, "personality", devices[i].current_personality);
-            cJSON_AddNumberToObject(d, "personality_count", devices[i].personality_count);
-            char *text = cJSON_PrintUnformatted(d);
-            cJSON_Delete(d);
-            if (!text) {
-                err = ESP_ERR_NO_MEM;
-                break;
-            }
-            if (!*first) err = httpd_resp_send_chunk(req, ",", 1);
-            if (err == ESP_OK) err = httpd_resp_send_chunk(req, text, HTTPD_RESP_USE_STRLEN);
-            *first = false;
-            free(text);
-        }
-    }
-    free(devices);
-    return err;
-}
-
-/**
- * @brief GET /api/rdm/devices - Devices found by the last discovery
- */
-static esp_err_t api_rdm_devices_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    httpd_resp_set_type(req, "application/json");
-    esp_err_t err = httpd_resp_send_chunk(req, "[", 1);
-    bool first = true;
-    for (int p = 1; p <= CONFIG_DMX_PORTS && err == ESP_OK; p++) {
-        err = send_rdm_devices(req, p, &first);
-    }
-    /* Part of the answer has gone: failing closes the connection, so half a
-     * list can't pass for all of it */
-    if (err != ESP_OK) return ESP_FAIL;
-    err = httpd_resp_send_chunk(req, "]", 1);
-    if (err == ESP_OK) err = httpd_resp_send_chunk(req, NULL, 0);
-    return err;
-}
-
-static bool parse_uid(const char *s, rdm_uid_t *uid)
-{
-    unsigned int man_id = 0;
-    unsigned long dev_id = 0;
-    if (!s || sscanf(s, "%x:%lx", &man_id, &dev_id) != 2 || man_id > 0xFFFF) {
-        return false;
-    }
-    memset(uid, 0, sizeof(*uid));
-    uid->man_id = (uint16_t)man_id;
-    uid->dev_id = (uint32_t)dev_id;
-    return true;
-}
-
-/**
- * @brief POST /api/rdm/address - Set a device's DMX start address
- *
- * Body: {"port":1,"uid":"1234:56789abc","address":101}
- */
-static esp_err_t api_rdm_address_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    cJSON *body = read_json_body(req);
-    if (!body) return ESP_OK;
-
-    cJSON *jport = cJSON_GetObjectItem(body, "port");
-    cJSON *juid  = cJSON_GetObjectItem(body, "uid");
-    cJSON *jaddr = cJSON_GetObjectItem(body, "address");
-    rdm_uid_t uid;
-    if (!cJSON_IsNumber(jport) || !cJSON_IsNumber(jaddr) || !cJSON_IsString(juid) ||
-        !parse_uid(juid->valuestring, &uid) || jaddr->valueint < 1 || jaddr->valueint > 512) {
-        cJSON_Delete(body);
-        send_error_response(req, 400, "port, uid and address (1-512) required");
-        return ESP_OK;
-    }
-    int port = jport->valueint;
-    uint16_t address = (uint16_t)jaddr->valueint;
-    cJSON_Delete(body);
-
-    esp_err_t err = (port >= 1 && port <= CONFIG_DMX_PORTS) ? dmx_handler_rdm_set_address(port, uid, address)
-                                                           : ESP_ERR_INVALID_ARG;
-    if (err == ESP_OK) {
-        cJSON *resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "status", "ok");
-        send_json_response(req, resp, 200);
-        cJSON_Delete(resp);
-    } else {
-        send_error_response(req, err == ESP_ERR_TIMEOUT ? 503 : 500,
-                            err == ESP_ERR_TIMEOUT ? "Device did not respond" : "RDM SET DMX_START_ADDRESS failed");
-    }
-    return ESP_OK;
-}
-
-/**
- * @brief GET /api/ports/{id}/dmx[?count=N] - levels the port sends (output)
- *        or receives (input); first 8 channels unless count is given
- */
-static esp_err_t api_port_dmx_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    int port = get_port_from_uri(req->uri);
-    if (port < 1 || port > CONFIG_DMX_PORTS) {
-        send_error_response(req, 400, "Invalid port number");
-        return ESP_OK;
-    }
-
-    uint8_t dmx_data[512];
-    bool input = false;
-    bool active = port_levels(port, dmx_data, &input);
-
-    /* ?count=N (1-512) selects how many channels to return; default 8 */
-    int count = 8;
-    char query[32];
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
-        char val[8];
-        if (httpd_query_key_value(query, "count", val, sizeof(val)) == ESP_OK) {
-            count = atoi(val);
-            if (count < 1) count = 1;
-            if (count > 512) count = 512;
-        }
-    }
-    /* Not cJSON: 512 numbers took 22 KB of internal RAM (web_stream.h), and
-     * the web UI polls this when its WebSocket stalls */
-    web_stream_t *w = web_stream_begin(req);
-    if (!w) return ESP_OK;
-    web_stream_printf(w, "{\"port\":%d,\"active\":%s,\"input\":%s,\"channels\":", port,
-                      active ? "true" : "false", input ? "true" : "false");
-    web_stream_u8_array(w, dmx_data, (size_t)count);
-    web_stream_printf(w, "}");
-    return web_stream_end(w);
-}
-
-/**
  * @brief POST /api/system/restart - Restart device
  */
 /**
@@ -1935,80 +1515,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
         } \
     } while (0)
 
-    if (strcmp(command, "set_channel") == 0) {
-        // {"command":"set_channel","port":1,"channel":1,"value":255}
-        cJSON *port_obj    = cJSON_GetObjectItem(cmd, "port");
-        cJSON *channel_obj = cJSON_GetObjectItem(cmd, "channel");
-        cJSON *value_obj   = cJSON_GetObjectItem(cmd, "value");
-        
-        if (port_obj && channel_obj && value_obj &&
-            cJSON_IsNumber(port_obj) && cJSON_IsNumber(channel_obj) &&
-            cJSON_IsNumber(value_obj)) {
-            
-            int port    = port_obj->valueint;
-            int channel = channel_obj->valueint;
-            int value   = value_obj->valueint;
-            
-            if (port >= 1 && port <= DMX_MAX_PORTS &&
-                channel >= 1 && channel <= DMX_MAX_CHANNELS &&
-                value >= 0 && value <= DMX_MAX_VALUE) {
-                
-                ESP_LOGD(TAG, "WebSocket: set DMX port %d ch %d = %d",
-                         port, channel, value);
-
-                if (dmx_tester_enabled()) {
-                    /* tester: the level the send port outputs */
-                    uint8_t v = (uint8_t)value;
-                    dmx_tester_set_levels((uint8_t)port, (uint16_t)channel, &v, 1);
-                } else {
-                    /* Local layer: HTP on top of network data, held until
-                     * released, other channels untouched */
-                    merge_engine_set_local_channel(port, (uint16_t)channel, (uint8_t)value);
-                }
-                
-                cJSON *resp = cJSON_CreateObject();
-                cJSON_AddStringToObject(resp, "status", "ok");
-                cJSON_AddStringToObject(resp, "command", "set_channel");
-                WS_SEND_JSON(resp);
-                cJSON_Delete(resp);
-            } else {
-                ESP_LOGW(TAG, "WebSocket: set_channel parameters out of range");
-            }
-        }
-    }
-    else if (strcmp(command, "blackout") == 0) {
-        // {"command":"blackout","port":1}
-        cJSON *port_obj = cJSON_GetObjectItem(cmd, "port");
-        if (port_obj && cJSON_IsNumber(port_obj)) {
-            int port = port_obj->valueint;
-            if (port >= 1 && port <= DMX_MAX_PORTS) {
-                ESP_LOGI(TAG, "WebSocket: blackout port %d", port);
-                scene_release(port, 0);
-                merge_engine_blackout(port);
-                if (dmx_tester_enabled()) dmx_tester_fill((uint8_t)port, 1, 512, 0);
-                
-                cJSON *resp = cJSON_CreateObject();
-                cJSON_AddStringToObject(resp, "status", "ok");
-                cJSON_AddStringToObject(resp, "command", "blackout");
-                WS_SEND_JSON(resp);
-                cJSON_Delete(resp);
-            }
-        }
-    }
-    else if (strcmp(command, "release") == 0) {
-        // {"command":"release","port":1}  - drop manual/scene levels
-        cJSON *port_obj = cJSON_GetObjectItem(cmd, "port");
-        int port = cJSON_IsNumber(port_obj) ? port_obj->valueint : 0;
-        if (port >= 0 && port <= DMX_MAX_PORTS) {
-            scene_release((uint8_t)port, 0);
-            cJSON *resp = cJSON_CreateObject();
-            cJSON_AddStringToObject(resp, "status", "ok");
-            cJSON_AddStringToObject(resp, "command", "release");
-            WS_SEND_JSON(resp);
-            cJSON_Delete(resp);
-        }
-    }
-    else if (strcmp(command, "get_status") == 0) {
+    if (strcmp(command, "get_status") == 0) {
         // {"command":"get_status"}
         ESP_LOGD(TAG, "WebSocket: get_status");
         
@@ -2130,257 +1637,6 @@ static esp_err_t api_system_firmware_rollback_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-/**
- * @brief POST /api/rdm/identify — Identify an RDM device
- *
- * Body: {"port":1,"uid":"1234:56789abc","enable":true}
- */
-static esp_err_t api_rdm_identify_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    cJSON *body = read_json_body(req);
-    if (!body) return ESP_OK;
-
-    cJSON *jport   = cJSON_GetObjectItem(body, "port");
-    cJSON *juid    = cJSON_GetObjectItem(body, "uid");
-    cJSON *jenable = cJSON_GetObjectItem(body, "enable");
-
-    if (!cJSON_IsNumber(jport) || !cJSON_IsString(juid) || !cJSON_IsBool(jenable)) {
-        cJSON_Delete(body);
-        send_error_response(req, 400, "Missing/invalid fields: port, uid, enable required");
-        return ESP_OK;
-    }
-
-    uint8_t port = (uint8_t)jport->valueint;
-    bool enable  = cJSON_IsTrue(jenable);
-
-    rdm_uid_t uid;
-    if (!parse_uid(juid->valuestring, &uid)) {
-        cJSON_Delete(body);
-        send_error_response(req, 400, "Invalid UID format (expected XXXX:XXXXXXXX)");
-        return ESP_OK;
-    }
-    cJSON_Delete(body);
-
-    uint8_t enable_byte = enable ? 1 : 0;
-    // RDM_PID_IDENTIFY_DEVICE = 0x1000
-    esp_err_t err = dmx_handler_rdm_set(port, uid, 0x1000, &enable_byte, 1);
-
-    cJSON *resp = cJSON_CreateObject();
-    if (err == ESP_OK) {
-        cJSON_AddStringToObject(resp, "status", "ok");
-        send_json_response(req, resp, 200);
-    } else {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message", "RDM SET IDENTIFY failed");
-        send_json_response(req, resp, 500);
-    }
-    cJSON_Delete(resp);
-    return ESP_OK;
-}
-
-/**
- * @brief GET /api/scenes — List all scenes
- */
-static esp_err_t api_scenes_list_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    dmx_scene_t *scenes = malloc(sizeof(dmx_scene_t) * SCENE_MAX_COUNT);
-    if (!scenes) {
-        send_error_response(req, 500, "Memory allocation failed");
-        return ESP_OK;
-    }
-    size_t count = SCENE_MAX_COUNT;
-    scene_list(scenes, &count);
-
-    cJSON *json = cJSON_CreateArray();
-    for (size_t i = 0; i < count; i++) {
-        cJSON *s = cJSON_CreateObject();
-        cJSON_AddNumberToObject(s, "scene_id",  scenes[i].scene_id);
-        cJSON_AddStringToObject(s, "name",      scenes[i].name);
-        cJSON_AddNumberToObject(s, "port",      scenes[i].port);
-        cJSON_AddNumberToObject(s, "fade_ms",   scenes[i].fade_time_ms);
-        cJSON_AddNumberToObject(s, "timestamp", scenes[i].timestamp);
-        cJSON_AddBoolToObject(s, "active", scene_active(scenes[i].port) == scenes[i].scene_id);
-        cJSON_AddItemToArray(json, s);
-    }
-
-    free(scenes);
-    send_json_response(req, json, 200);
-    cJSON_Delete(json);
-    return ESP_OK;
-}
-
-/**
- * @brief POST /api/scenes/record — Record current DMX state as a scene
- *
- * Body: {"port":1,"name":"My Scene"}
- */
-static esp_err_t api_scenes_record_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    cJSON *body = read_json_body(req);
-    if (!body) return ESP_OK;
-
-    cJSON *jport = cJSON_GetObjectItem(body, "port");
-    cJSON *jname = cJSON_GetObjectItem(body, "name");
-
-    if (!cJSON_IsNumber(jport) || !cJSON_IsString(jname)) {
-        cJSON_Delete(body);
-        send_error_response(req, 400, "port and name are required");
-        return ESP_OK;
-    }
-
-    uint8_t port     = (uint8_t)jport->valueint;
-    const char *name = jname->valuestring;
-
-    uint32_t scene_id = 0;
-    esp_err_t err = scene_record(port, name, &scene_id);
-    cJSON_Delete(body);
-
-    cJSON *resp = cJSON_CreateObject();
-    if (err == ESP_OK) {
-        cJSON_AddStringToObject(resp, "status", "ok");
-        cJSON_AddNumberToObject(resp, "scene_id", scene_id);
-        send_json_response(req, resp, 200);
-    } else {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message",
-            err == ESP_ERR_NO_MEM ? "All scene slots are used" : "Failed to record scene");
-        send_json_response(req, resp, err == ESP_ERR_NO_MEM ? 409 : 500);
-    }
-    cJSON_Delete(resp);
-    return ESP_OK;
-}
-
-/**
- * @brief POST /api/scenes/playback — Play back a scene
- *
- * Body: {"scene_id":1,"fade_ms":500}
- */
-static esp_err_t api_scenes_playback_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    cJSON *body = read_json_body(req);
-    if (!body) return ESP_OK;
-
-    cJSON *jid   = cJSON_GetObjectItem(body, "scene_id");
-    cJSON *jfade = cJSON_GetObjectItem(body, "fade_ms");
-
-    if (!cJSON_IsNumber(jid)) {
-        cJSON_Delete(body);
-        send_error_response(req, 400, "scene_id is required");
-        return ESP_OK;
-    }
-
-    uint32_t scene_id = (uint32_t)jid->valueint;
-    int fade = cJSON_IsNumber(jfade) ? jfade->valueint : 0;
-    uint16_t fade_ms  = (uint16_t)(fade < 0 ? 0 : (fade > 60000 ? 60000 : fade));
-    cJSON_Delete(body);
-
-    esp_err_t err = scene_playback(scene_id, fade_ms);
-
-    cJSON *resp = cJSON_CreateObject();
-    if (err == ESP_OK) {
-        cJSON_AddStringToObject(resp, "status", "ok");
-        send_json_response(req, resp, 200);
-    } else if (err == ESP_ERR_NOT_FOUND) {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message", "Scene not found");
-        send_json_response(req, resp, 404);
-    } else {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message", "Playback failed");
-        send_json_response(req, resp, 500);
-    }
-    cJSON_Delete(resp);
-    return ESP_OK;
-}
-
-/**
- * @brief DELETE /api/scenes/{id} — Delete a scene
- */
-static esp_err_t api_scenes_delete_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    // Extract ID from the last path segment of req->uri
-    const char *uri = req->uri;
-    const char *last_slash = strrchr(uri, '/');
-    if (!last_slash || *(last_slash + 1) == '\0') {
-        send_error_response(req, 400, "Invalid scene URI");
-        return ESP_OK;
-    }
-
-    uint32_t scene_id = (uint32_t)atoi(last_slash + 1);
-    if (scene_id < 1 || scene_id > SCENE_MAX_COUNT) {
-        send_error_response(req, 400, "Invalid scene ID");
-        return ESP_OK;
-    }
-
-    esp_err_t err = scene_delete(scene_id);
-
-    cJSON *resp = cJSON_CreateObject();
-    if (err == ESP_OK) {
-        cJSON_AddStringToObject(resp, "status", "ok");
-        send_json_response(req, resp, 200);
-    } else if (err == ESP_ERR_NOT_FOUND) {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message", "Scene not found");
-        send_json_response(req, resp, 404);
-    } else {
-        cJSON_AddStringToObject(resp, "status", "error");
-        cJSON_AddStringToObject(resp, "message", "Delete failed");
-        send_json_response(req, resp, 500);
-    }
-    cJSON_Delete(resp);
-    return ESP_OK;
-}
-
-/**
- * @brief POST /api/scenes/release - Fade out / release scene and manual levels
- *
- * Body (optional): {"port":1,"fade_ms":1000}  port 0 or missing = both ports
- */
-static esp_err_t api_scenes_release_handler(httpd_req_t *req)
-{
-    server_state.total_requests++;
-    if (!require_auth(req)) return ESP_OK;
-
-    int port = 0, fade = 0;
-    if (req->content_len > 0) {
-        cJSON *body = read_json_body(req);
-        if (!body) return ESP_OK;
-        cJSON *jp = cJSON_GetObjectItem(body, "port");
-        cJSON *jf = cJSON_GetObjectItem(body, "fade_ms");
-        if (cJSON_IsNumber(jp)) port = jp->valueint;
-        if (cJSON_IsNumber(jf)) fade = jf->valueint;
-        cJSON_Delete(body);
-    }
-    if (port < 0 || port > CONFIG_DMX_PORTS) {
-        send_error_response(req, 400, "Invalid port");
-        return ESP_OK;
-    }
-    if (fade < 0) fade = 0;
-    if (fade > 60000) fade = 60000;
-
-    esp_err_t err = scene_release((uint8_t)port, (uint16_t)fade);
-    cJSON *resp = cJSON_CreateObject();
-    cJSON_AddStringToObject(resp, "status", err == ESP_OK ? "ok" : "error");
-    send_json_response(req, resp, err == ESP_OK ? 200 : 500);
-    cJSON_Delete(resp);
-    return ESP_OK;
-}
-
 // ============================================================================
 // WebSocket DMX Streaming Task
 // ============================================================================
@@ -2394,37 +1650,18 @@ static esp_err_t api_scenes_release_handler(httpd_req_t *req)
  * Output ports report what they send, input ports what they receive.
  * Sent when something changed, and at least once a second.
  */
-#define WS_DMX_PORTS  CONFIG_DMX_PORTS
+#define WS_DMX_PORTS  1   /* the output universe */
 #define WS_DMX_HDR    4
 static uint8_t s_ws_frame[WS_DMX_HDR + WS_DMX_PORTS * 512];
 static uint8_t s_ws_last[sizeof(s_ws_frame)];
 
-/*
- * Levels shown for @p port: the merged output of an output port, or the last
- * frame received by an input port. Returns true while the data is live (an
- * output has a source, an input has a DMX signal).
- */
+/* Levels of the output universe; true while it has a source */
 static bool port_levels(int port, uint8_t data[512], bool *input)
 {
-    dmx_port_status_t st;
-    bool ok = dmx_handler_get_port_status(port, &st) == ESP_OK;
-    if (ok && (st.mode == DMX_MODE_INPUT || st.mode == DMX_MODE_RDM_RESPONDER)) {
-        *input = true;
-        /* after a signal loss the last frame stays visible, marked not live */
-        if (!st.is_active || dmx_handler_read_dmx(port, data, 0) != ESP_OK) {
-            memset(data, 0, 512);
-        }
-        return st.is_active && st.stats.signal_present;
-    }
+    (void)port;
     *input = false;
-    if ((dmx_test_active_mask() & (1u << (port - 1))) || dmx_tester_enabled()) {
-        /* test pattern or tester: what is on the wire */
-        dmx_handler_get_levels(port, data);
-        return ok && st.is_active;
-    }
-    merge_engine_get_output(port, data);
-    port_rules_apply(port, data);   /* what goes on the wire */
-    return merge_engine_is_output_active(port);
+    merge_engine_get_output(MERGE_SLOT_OUT, data);
+    return merge_engine_is_output_active(MERGE_SLOT_OUT);
 }
 
 static void ws_dmx_stream_task(void *arg)
@@ -2604,20 +1841,6 @@ static void send_error_response(httpd_req_t *req, int status, const char *messag
     cJSON_AddStringToObject(json, "message", message);
     send_json_response(req, json, status);
     cJSON_Delete(json);
-}
-
-/**
- * @brief Extract port number from URI
- */
-static int get_port_from_uri(const char *uri)
-{
-    // Parse URI like "/api/ports/1/config" to extract port number
-    const char *ptr = strstr(uri, "/ports/");
-    if (ptr) {
-        ptr += 7;  // Skip "/ports/"
-        return atoi(ptr);
-    }
-    return 0;
 }
 
 // ============================================================================

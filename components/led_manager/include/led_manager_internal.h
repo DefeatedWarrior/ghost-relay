@@ -37,6 +37,7 @@ typedef struct {
     uint32_t duration_ms;
     uint8_t priority;
     uint32_t start_time;
+    bool full;                 /* ignore the brightness setting (identify) */
 } led_event_t;
 
 /**

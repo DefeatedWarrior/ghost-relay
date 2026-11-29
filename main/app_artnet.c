@@ -11,8 +11,6 @@
 #include "esp_log.h"
 #include "lwip/inet.h"
 #include "merge_engine.h"
-#include "scene_manager.h"
-#include "rdm_bridge.h"
 #include "app.h"
 
 static const char *TAG = "main";
@@ -30,28 +28,14 @@ static uint16_t artnet_version(void)
 // Art-Net node status / ArtAddress
 // ============================================================================
 
-/* The failsafe state ArtPollReply reports. "Stop output" has no code of
- * its own: the fixtures then do what they do on a loss, mostly hold. */
-static uint8_t artnet_failsafe(loss_behavior_t loss)
+/* What a controller is told the output universe does on loss: the action of
+ * the first patched channel (switches: off = zero, on = full) */
+static uint8_t out_failsafe(const config_t *c)
 {
-    switch (loss) {
-        case LOSS_BLACKOUT: return ARTNET_FAILSAFE_ZERO;
-        case LOSS_FULL:     return ARTNET_FAILSAFE_FULL;
-        case LOSS_SCENE:    return ARTNET_FAILSAFE_SCENE;
-        default:            return ARTNET_FAILSAFE_HOLD;
-    }
-}
-
-_Static_assert(ARTNET_OUTPUT_UNIVERSES == OUTPUT_UNIVERSES_MAX, "Art-Net output universe count");
-
-/* What a controller is told an output universe does on loss: the action of
- * the first channel that follows it (switches: off = zero, on = full) */
-static uint8_t out_failsafe(const config_t *c, int k)
-{
-    output_patch_entry_t r[OUTPUT_MAX];
+    uint16_t r[OUTPUT_MAX];
     output_patch_resolve(&c->outputs.patch, &c->outputs.engine, r);
     for (int i = 0; i < c->outputs.engine.count; i++) {
-        if (r[i].universe != k + 1) continue;
+        if (!r[i]) continue;
         switch (c->outputs.engine.ch[i].loss) {
             case OUTPUT_LOSS_OFF: return ARTNET_FAILSAFE_ZERO;
             case OUTPUT_LOSS_ON:  return ARTNET_FAILSAFE_FULL;
@@ -61,41 +45,73 @@ static uint8_t out_failsafe(const config_t *c, int k)
     return ARTNET_FAILSAFE_ZERO;
 }
 
-/* Output universes as Art-Net output ports (bind index NPORTS + k + 1) */
-static void out_universes_status(artnet_node_status_t *st, const config_t *c)
+/* The output universe is the node's one Art-Net output port (bind index 1) */
+void app_artnet_status(artnet_node_status_t *st, void *user_data)
 {
-    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
-        const out_universe_config_t *u = &c->outputs.universe[k];
-        artnet_port_status_t *ap = &st->ports[NPORTS + k];
-        memset(ap, 0, sizeof(*ap));
-        ap->enabled = u->enabled && u->from != OUT_FROM_WIRED && !g_app.tester;
-        if (!ap->enabled) continue;
-        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
-        ap->is_input = false;
-        ap->port_address = u->artnet & 0x7FFF;
-        ap->ltp = u->merge_mode == MERGE_MODE_LTP;
-        ap->sacn = u->protocol_mode == PROTOCOL_SACN_ONLY;
-        ap->failsafe = out_failsafe(c, k);
-        ap->data_active = merge_engine_is_output_active(slot);
-        merge_source_info_t src[MERGE_MAX_SOURCES];
-        uint8_t n = merge_engine_get_sources(slot, src, MERGE_MAX_SOURCES);
-        int contributing = 0;
-        for (uint8_t i = 0; i < n; i++) contributing += src[i].contributing;
-        ap->merging = contributing > 1;
-    }
+    config_t *c = config_get();
+
+    snprintf(st->short_name, sizeof(st->short_name), "%s", c->node_info.short_name);
+    snprintf(st->long_name, sizeof(st->long_name), "%s", c->node_info.long_name);
+
+    network_ip_info_t ni;
+    memset(&ni, 0, sizeof(ni));
+    network_get_ip_info(&ni);
+    memcpy(st->ip, &ni.ip, 4);          /* network order = wire order */
+    memcpy(st->netmask, &ni.netmask, 4);
+    memcpy(st->mac, ni.mac, 6);
+    st->dhcp = ni.dhcp;
+    st->firmware_version = artnet_version();
+    st->failsafe = out_failsafe(c);
+    st->indicator = g_app.indicator;
+
+    const out_universe_config_t *u = &c->outputs.universe;
+    artnet_port_status_t *ap = &st->ports[0];
+    memset(ap, 0, sizeof(*ap));
+    ap->enabled = g_app.out.enabled && u->from != OUT_FROM_WIRED;
+    if (!ap->enabled) return;
+    ap->is_input = false;
+    ap->port_address = u->artnet & 0x7FFF;
+    ap->ltp = u->merge_mode == MERGE_MODE_LTP;
+    ap->sacn = u->protocol_mode == PROTOCOL_SACN_ONLY;
+    ap->failsafe = st->failsafe;
+    ap->data_active = merge_engine_is_output_active(MERGE_SLOT_OUT);
+    merge_source_info_t src[MERGE_MAX_SOURCES];
+    uint8_t n = merge_engine_get_sources(MERGE_SLOT_OUT, src, MERGE_MAX_SOURCES);
+    int contributing = 0;
+    for (uint8_t i = 0; i < n; i++) contributing += src[i].contributing;
+    ap->merging = contributing > 1;
 }
 
-/* ArtAddress for an output universe: SwOut (Net / Sub-Net), merge mode,
- * cancel merge, protocol, and AcFail as every channel's loss action on it
- * (Hold = stay, Zero = off, Full = on). Names and the LED as for any port. */
-static bool out_universe_address(config_t *c, const artnet_address_cmd_t *cmd, int k)
+/* ArtAddress: names, SwOut (Net / Sub-Net / Universe) of the output
+ * universe, merge mode, cancel merge, protocol, AcFail as every patched
+ * channel's loss action (Hold = stay, Zero = off, Full = on), the LED */
+void app_artnet_address(const artnet_address_cmd_t *cmd, void *user_data)
 {
-    out_universe_config_t *u = &c->outputs.universe[k];
-    bool changed = false;
+    if (cmd->port != 1) {
+        return;     /* a port this node doesn't have: never program another one */
+    }
+    struct in_addr from = {.s_addr = cmd->source_ip};
+    ESP_LOGI(TAG, "ArtAddress from %s (command 0x%02x)", inet_ntoa(from), cmd->command);
+
     uint8_t op = cmd->command, hi = op & 0xF0, idx = op & 0x0F;
-    uint16_t addr = artnet_address_apply(cmd, u->artnet, false, (uint16_t)k);
+    bool changed = false, short_named = false, long_named = false;
+
+    /* The settings part, under the settings lock (the web UI may be saving
+     * at the same moment); what it sets off happens after */
+    config_lock();
+    config_t *c = config_get();
+    out_universe_config_t *u = &c->outputs.universe;
+    if (cmd->short_name && strcmp(cmd->short_name, c->node_info.short_name) != 0) {
+        snprintf(c->node_info.short_name, sizeof(c->node_info.short_name), "%s", cmd->short_name);
+        short_named = changed = true;
+    }
+    if (cmd->long_name && strcmp(cmd->long_name, c->node_info.long_name) != 0) {
+        snprintf(c->node_info.long_name, sizeof(c->node_info.long_name), "%s", cmd->long_name);
+        long_named = changed = true;
+    }
+    uint16_t old_addr = u->artnet;
+    uint16_t addr = artnet_address_apply(cmd, u->artnet, false, 0);
     if (addr != u->artnet) {
-        ESP_LOGI(TAG, "Output universe %d Port-Address %u -> %u", k + 1, u->artnet, addr);
         u->artnet = addr;
         changed = true;
     }
@@ -103,10 +119,10 @@ static bool out_universe_address(config_t *c, const artnet_address_cmd_t *cmd, i
                op == ARTNET_AC_FAIL_ZERO ? OUTPUT_LOSS_OFF :
                op == ARTNET_AC_FAIL_FULL ? OUTPUT_LOSS_ON : -1;
     if (loss >= 0) {
-        output_patch_entry_t r[OUTPUT_MAX];
+        uint16_t r[OUTPUT_MAX];
         output_patch_resolve(&c->outputs.patch, &c->outputs.engine, r);
         for (int i = 0; i < c->outputs.engine.count; i++) {
-            if (r[i].universe == k + 1 && c->outputs.engine.ch[i].loss != loss) {
+            if (r[i] && c->outputs.engine.ch[i].loss != loss) {
                 c->outputs.engine.ch[i].loss = (uint8_t)loss;
                 changed = true;
             }
@@ -123,242 +139,32 @@ static bool out_universe_address(config_t *c, const artnet_address_cmd_t *cmd, i
             u->protocol_mode = PROTOCOL_SACN_ONLY; changed = true;
         }
     }
-    return changed;
-}
-
-void app_artnet_status(artnet_node_status_t *st, void *user_data)
-{
-    config_t *c = config_get();
-
-    snprintf(st->short_name, sizeof(st->short_name), "%s", c->node_info.short_name);
-    snprintf(st->long_name, sizeof(st->long_name), "%s", c->node_info.long_name);
-
-    network_ip_info_t ni;
-    memset(&ni, 0, sizeof(ni));
-    network_get_ip_info(&ni);
-    memcpy(st->ip, &ni.ip, 4);          /* network order = wire order */
-    memcpy(st->netmask, &ni.netmask, 4);
-    memcpy(st->mac, ni.mac, 6);
-    st->dhcp = ni.dhcp;
-    st->firmware_version = artnet_version();
-    st->failsafe = artnet_failsafe(c->merge.loss_behavior);
-    st->indicator = g_app.indicator;
-    st->sacn_priority = c->node_info.sacn_priority;
-
-    for (int p = 0; p < ARTNET_NODE_PORTS && p < NPORTS; p++) {
-        const port_config_t *pc = config_port(c, p + 1);
-        artnet_port_status_t *ap = &st->ports[p];
-        dmx_port_status_t ds;
-        memset(&ds, 0, sizeof(ds));
-        dmx_handler_get_port_status(p + 1, &ds);
-
-        ap->enabled = pc->mode != DMX_MODE_DISABLED;
-        ap->is_input = app_mode_is_input(pc->mode);
-        ap->port_address = pc->universe_primary & 0x7FFF;
-        ap->ltp = pc->merge_mode == MERGE_MODE_LTP;
-        ap->sacn = pc->protocol_mode == PROTOCOL_SACN_ONLY;
-        /* Output ports are RDM gateways (ArtTodRequest / ArtRdm) */
-#if CONFIG_NODE_RDM
-        ap->rdm_capable = app_mode_is_output(pc->mode);
-        ap->rdm_enabled = ds.rdm_available;
-        ap->rdm_discovering = ds.rdm_discovering;
-        ap->rdm_background = rdm_bridge_background_enabled(p + 1);
-#else
-        ap->rdm_capable = false;
-        ap->rdm_enabled = false;
-        ap->rdm_discovering = false;
-        ap->rdm_background = false;
-#endif
-        ap->input_errors = ds.stats.error_count > g_app.route[p].err_baseline;
-        ap->delta = pc->delta_output;
-        ap->failsafe = artnet_failsafe(pc->loss_behavior >= 0 ? (loss_behavior_t)pc->loss_behavior
-                                                              : c->merge.loss_behavior);
-        memset(ap->responder_uid, 0, 6);
-        if (pc->mode == DMX_MODE_RDM_RESPONDER) {
-            dmx_handler_get_uid(p + 1, ap->responder_uid);
-        }
-
-        if (ap->is_input) {
-            ap->data_active = ds.stats.signal_present;
-            ap->merging = false;
-        } else {
-            ap->data_active = merge_engine_is_output_active(p + 1);
-            merge_source_info_t src[MERGE_MAX_SOURCES];
-            uint8_t n = merge_engine_get_sources(p + 1, src, MERGE_MAX_SOURCES);
-            int contributing = 0;
-            for (uint8_t i = 0; i < n; i++) {
-                if (src[i].contributing) contributing++;
-            }
-            ap->merging = contributing > 1;
-        }
-    }
-    out_universes_status(st, c);
-}
-
-void app_artnet_address(const artnet_address_cmd_t *cmd, void *user_data)
-{
-    if (cmd->port > NPORTS && cmd->port <= NPORTS + OUTPUT_UNIVERSES_MAX) {
-        int k = cmd->port - NPORTS - 1;
-        config_lock();
-        config_t *c = config_get();
-        bool changed = false;
-        if (cmd->short_name && strcmp(cmd->short_name, c->node_info.short_name) != 0) {
-            snprintf(c->node_info.short_name, sizeof(c->node_info.short_name), "%s", cmd->short_name);
-            changed = true;
-        }
-        if (cmd->long_name && strcmp(cmd->long_name, c->node_info.long_name) != 0) {
-            snprintf(c->node_info.long_name, sizeof(c->node_info.long_name), "%s", cmd->long_name);
-            changed = true;
-        }
-        changed |= out_universe_address(c, cmd, k);
-        if (changed) config_sanitize(c);
-        config_unlock();
-        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
-        switch (cmd->command) {
-            case ARTNET_AC_LED_NORMAL: g_app.indicator = 0; app_update_indicator(); break;
-            case ARTNET_AC_LED_MUTE:   g_app.indicator = 2; app_update_indicator(); break;
-            case ARTNET_AC_LED_LOCATE: g_app.indicator = 1; app_update_indicator(); break;
-            case ARTNET_AC_CANCEL_MERGE: merge_engine_cancel_merge(slot); break;
-            default:
-                if ((cmd->command & 0x0F) == 0 && ((cmd->command & 0xF0) == ARTNET_AC_MERGE_LTP0 ||
-                                                   (cmd->command & 0xF0) == ARTNET_AC_MERGE_HTP0)) {
-                    merge_engine_resume_merge(slot);
-                }
-                break;
-        }
-        if (changed) xEventGroupSetBits(g_app.events, EV_SAVE | EV_APPLY);
-        return;
-    }
-    if (cmd->port < 1 || cmd->port > NPORTS) {
-        return;     /* a port this node doesn't have: never program another one */
-    }
-    int p = cmd->port;
-    bool changed = false, short_named = false, long_named = false;
-    struct in_addr from = {.s_addr = cmd->source_ip};
-
-    ESP_LOGI(TAG, "ArtAddress from %s for port %d (command 0x%02x)", inet_ntoa(from), p, cmd->command);
-
-    uint8_t op = cmd->command;
-    uint8_t hi = op & 0xF0, idx = op & 0x0F;
-
-    /* The settings part, under the settings lock (the web UI may be saving
-     * at the same moment); what it sets off happens after */
-    config_lock();
-    config_t *c = config_get();
-    port_config_t *pc = config_port(c, p);
-
-    if (cmd->short_name && strcmp(cmd->short_name, c->node_info.short_name) != 0) {
-        snprintf(c->node_info.short_name, sizeof(c->node_info.short_name), "%s", cmd->short_name);
-        short_named = changed = true;
-    }
-    if (cmd->long_name && strcmp(cmd->long_name, c->node_info.long_name) != 0) {
-        snprintf(c->node_info.long_name, sizeof(c->node_info.long_name), "%s", cmd->long_name);
-        long_named = changed = true;
-    }
-
-    /* SwIn or SwOut goes by the direction the port has after this packet */
-    bool input = app_mode_is_input(pc->mode);
-    if (idx == 0 && (hi == 0x20 || hi == 0x30)) input = hi == 0x30;
-    uint16_t old_addr = pc->universe_primary;
-    /* default: port N on universe N-1, net and sub-net 0 */
-    uint16_t addr = artnet_address_apply(cmd, old_addr, input, (uint16_t)(p - 1));
-    if (addr != pc->universe_primary) {
-        pc->universe_primary = addr;
-        changed = true;
-    }
-    if (cmd->acn_priority <= 200 && cmd->acn_priority != c->node_info.sacn_priority) {
-        c->node_info.sacn_priority = cmd->acn_priority;
-        changed = true;
-    }
-
-    /* AcFail*: the port's own loss behaviour if it has one, else the node's */
-    int loss = -1;
-    switch (op) {
-        case ARTNET_AC_FAIL_HOLD:  loss = LOSS_HOLD_LAST_LOOK; break;
-        case ARTNET_AC_FAIL_ZERO:  loss = LOSS_BLACKOUT; break;
-        case ARTNET_AC_FAIL_FULL:  loss = LOSS_FULL; break;
-        case ARTNET_AC_FAIL_SCENE: loss = LOSS_SCENE; break;
-        default: break;
-    }
-    if (loss >= 0 && pc->loss_behavior >= 0) {
-        if (pc->loss_behavior != loss) { pc->loss_behavior = (int8_t)loss; changed = true; }
-    } else if (loss >= 0 && (int)c->merge.loss_behavior != loss) {
-        c->merge.loss_behavior = (loss_behavior_t)loss;
-        changed = true;
-    }
-
-    /* Per-port commands: one port per BindIndex, only port 0 of the page exists */
-    if (idx == 0) {
-        if (hi == ARTNET_AC_MERGE_LTP0 && pc->merge_mode != MERGE_MODE_LTP) {
-            pc->merge_mode = MERGE_MODE_LTP; changed = true;
-        } else if (hi == ARTNET_AC_MERGE_HTP0 && pc->merge_mode != MERGE_MODE_HTP) {
-            pc->merge_mode = MERGE_MODE_HTP; changed = true;
-        } else if (hi == 0x20 && pc->mode != DMX_MODE_OUTPUT && pc->mode != DMX_MODE_RDM_MASTER) {
-            pc->mode = DMX_MODE_OUTPUT; changed = true;        /* DirectionTx */
-        } else if (hi == 0x30 && pc->mode != DMX_MODE_INPUT && pc->mode != DMX_MODE_RDM_RESPONDER) {
-            pc->mode = DMX_MODE_INPUT; changed = true;         /* DirectionRx */
-        } else if (hi == ARTNET_AC_ARTNET_SEL0 && pc->protocol_mode != PROTOCOL_ARTNET_ONLY) {
-            pc->protocol_mode = PROTOCOL_ARTNET_ONLY; changed = true;
-        } else if (hi == ARTNET_AC_ACN_SEL0 && pc->protocol_mode != PROTOCOL_SACN_ONLY) {
-            pc->protocol_mode = PROTOCOL_SACN_ONLY; changed = true;
-        } else if (hi == ARTNET_AC_RDM_ENABLE0 && !pc->rdm_enabled) {
-            pc->rdm_enabled = true; changed = true;
-        } else if (hi == ARTNET_AC_RDM_DISABLE0 && pc->rdm_enabled) {
-            pc->rdm_enabled = false; changed = true;
-        } else if (hi == ARTNET_AC_STYLE_DELTA0 && !pc->delta_output) {
-            pc->delta_output = true; changed = true;
-        } else if (hi == ARTNET_AC_STYLE_CONST0 && pc->delta_output) {
-            pc->delta_output = false; changed = true;
-        }
-    }
-    if (changed) {
-        config_sanitize(c);
-    }
+    if (changed) config_sanitize(c);
     config_unlock();
 
     if (short_named) artnet_receiver_set_node_report(ARTNET_RC_SH_NAME_OK, "Short name programmed");
     if (long_named) artnet_receiver_set_node_report(ARTNET_RC_LO_NAME_OK, "Long name programmed");
-    if (addr != old_addr) ESP_LOGI(TAG, "Port %d Port-Address %u -> %u", p, old_addr, addr);
+    if (addr != old_addr) ESP_LOGI(TAG, "Output universe Port-Address %u -> %u", old_addr, addr);
 
     switch (op) {
         case ARTNET_AC_LED_NORMAL: g_app.indicator = 0; app_update_indicator(); break;
         case ARTNET_AC_LED_MUTE:   g_app.indicator = 2; app_update_indicator(); break;
         case ARTNET_AC_LED_LOCATE: g_app.indicator = 1; app_update_indicator(); break;
-        case ARTNET_AC_RESET_RX_FLAGS:
-            for (int i = 0; i < NPORTS; i++) {
-                dmx_port_status_t ds;
-                if (dmx_handler_get_port_status(i + 1, &ds) == ESP_OK) {
-                    g_app.route[i].err_baseline = ds.stats.error_count;
-                }
-            }
-            break;
-        case ARTNET_AC_CANCEL_MERGE:
-            merge_engine_cancel_merge(p);
-            break;
+        case ARTNET_AC_CANCEL_MERGE: merge_engine_cancel_merge(MERGE_SLOT_OUT); break;
         case ARTNET_AC_FAIL_RECORD:
-#if CONFIG_NODE_SCENES
-            /* File writes: done on the main task */
-            xEventGroupSetBits(g_app.events, EV_FAILREC);
-#else
-            artnet_receiver_set_node_report(ARTNET_RC_CONFIG_ERR, "Failsafe record needs scenes");
-#endif
+            artnet_receiver_set_node_report(ARTNET_RC_CONFIG_ERR, "No failsafe record: set each output's loss action");
             break;
         default:
             if (idx == 0 && (hi == ARTNET_AC_MERGE_LTP0 || hi == ARTNET_AC_MERGE_HTP0)) {
-                merge_engine_resume_merge(p);
+                merge_engine_resume_merge(MERGE_SLOT_OUT);
             }
             if (idx == 0 && hi == ARTNET_AC_CLEAR_OP0) {
-#if CONFIG_NODE_SCENES
-                scene_release(p, 0);
-#endif
-                merge_engine_blackout(p);
+                merge_engine_blackout(MERGE_SLOT_OUT);
+                app_outputs_kick();
             }
             break;
     }
-
-    if (changed) {
-        xEventGroupSetBits(g_app.events, EV_SAVE | EV_APPLY);
-    }
+    if (changed) xEventGroupSetBits(g_app.events, EV_SAVE | EV_APPLY);
 }
 
 // ============================================================================

@@ -51,42 +51,23 @@ static void set_everything(config_t *c)
     snprintf(c->network.wifi_profiles[1].gateway, 16, "192.168.50.1");
     snprintf(c->network.wifi_profiles[1].netmask, 16, "255.255.255.0");
     for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
-        port_config_t *p = &c->ports[i];
-        p->mode = i ? DMX_MODE_RDM_RESPONDER : DMX_MODE_INPUT;
-        p->universe_primary = (uint16_t)(32767 - i);
-        p->universe_secondary = (int16_t)(100 + i);
-        p->universe_offset = (int16_t)(-5 - i);
-        p->sacn_universe = (uint16_t)(63999 - i);
-        p->protocol_mode = PROTOCOL_SACN_PRIORITY;
-        p->merge_mode = MERGE_MODE_BACKUP;
-        p->rdm_enabled = false;
-        p->out_rate_hz = 30;
-        p->break_us = 300;
-        p->mab_us = 40;
-        p->out_slots = 128;
-        p->startup_scene = 7;
-        p->failsafe_scene = 255;
-        p->rules[0] = (port_rule_t){ .type = PORT_RULE_PATCH, .channel = 101, .count = 10, .from = 1 };
-        p->rules[1] = (port_rule_t){ .type = PORT_RULE_LIMIT, .channel = 20, .count = 2, .level = 128 };
-        p->rules[2] = (port_rule_t){ .type = PORT_RULE_PARK, .channel = 512, .count = 1, .level = 0 };
-        p->rule_count = 3;
-        p->local_inputs = (uint8_t)(CONFIG_PORT_BITS & ~(1u << i));   /* every other port */
-        p->local_only = true;
-        p->loss_behavior = (int8_t)(i % 2 ? LOSS_STOP_OUTPUT : LOSS_SCENE);
-        p->delta_output = true;
-        p->send_to = SEND_TO_LIST;
-        p->send_count = 2;
-        CHECK(config_parse_ipv4("10.2.70.20", &p->send_list[0]));
-        CHECK(config_parse_ipv4("192.168.1.255", &p->send_list[1]));
+        c->ports[i].mode = i ? DMX_MODE_INPUT : DMX_MODE_DISABLED;
     }
+    out_universe_config_t *u = &c->outputs.universe;
+    u->artnet = CONFIG_ARTNET_UNIVERSE_MAX;
+    u->sacn = CONFIG_SACN_UNIVERSE_MAX;
+    u->protocol_mode = PROTOCOL_SACN_PRIORITY;
+    u->merge_mode = MERGE_MODE_LTP;
+    u->from = OUT_FROM_WIRED;
+    u->wired_port = 2;
+    u->precedence = OUT_PREC_NETWORK;
     c->network.ap_captive = false;
     c->merge.timeout_seconds = 60;
-    c->merge.loss_behavior = LOSS_SCENE;
     snprintf(c->node_info.short_name, 18, "Stage-Left-Node!!");    /* 17 */
     snprintf(c->node_info.long_name, 64, "%s",
              "A long name that fills all sixty-three bytes of the field.....");
-    c->node_info.sacn_priority = 200;
     c->node_info.allow_ip_prog = false;
+    c->node_info.led_brightness = 35;
 }
 
 /* ---- round trip --------------------------------------------------------- */
@@ -96,10 +77,13 @@ static void test_defaults_are_clean(void)
     config_t c = *cfg;
     CHECK(!config_sanitize(&c));
     CHECK_MEM(&c, cfg, sizeof(c));
-    CHECK_EQ(cfg->ports[0].universe_primary, 0);
-    CHECK_EQ(cfg->ports[0].sacn_universe, 1);
-    CHECK_EQ(cfg->ports[1].universe_primary, 1);
-    CHECK_EQ(cfg->ports[1].sacn_universe, 2);
+    CHECK_EQ(cfg->ports[0].mode, DMX_MODE_RDM_RESPONDER);
+    CHECK_EQ(cfg->ports[1].mode, DMX_MODE_RDM_RESPONDER);
+    CHECK_EQ(cfg->outputs.universe.artnet, 0);
+    CHECK_EQ(cfg->outputs.universe.sacn, 1);
+    CHECK_EQ(cfg->outputs.universe.from, OUT_FROM_BOTH);
+    CHECK_EQ(cfg->merge.timeout_seconds, 3);
+    CHECK_EQ(cfg->node_info.led_brightness, 100);
     CHECK_STR(cfg->network.ap_ssid, "GhostRelay-CDEF");
 }
 
@@ -144,10 +128,10 @@ static void test_round_trip_through_file(void)
 static void test_partial_update(void)
 {
     config_t before = *cfg;
-    CHECK_EQ(config_from_json("{\"port2\":{\"merge_mode\":1},\"node_info\":{\"short_name\":\"X\"}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[1].merge_mode, MERGE_MODE_LTP);
+    CHECK_EQ(config_from_json("{\"port2\":{\"mode\":2},\"node_info\":{\"short_name\":\"X\"}}"), ESP_OK);
+    CHECK_EQ(cfg->ports[1].mode, DMX_MODE_INPUT);
     CHECK_STR(cfg->node_info.short_name, "X");
-    cfg->ports[1].merge_mode = before.ports[1].merge_mode;
+    cfg->ports[1].mode = before.ports[1].mode;
     memcpy(cfg->node_info.short_name, before.node_info.short_name, sizeof(before.node_info.short_name));
     CHECK_MEM(cfg, &before, sizeof(before));
 }
@@ -169,9 +153,9 @@ static void test_wrong_types_ignored(void)
 {
     config_t before = *cfg;
     CHECK_EQ(config_from_json(
-        "{\"network\":[],\"port1\":\"x\",\"port2\":{\"mode\":\"2\",\"rdm_enabled\":\"yes\","
-        "\"universe_primary\":null},\"merge\":5,\"node_info\":{\"short_name\":7,"
-        "\"long_name\":{}}}"), ESP_OK);
+        "{\"network\":[],\"port1\":\"x\",\"port2\":{\"mode\":\"2\"},\"merge\":5,"
+        "\"outputs\":{\"universe\":{\"artnet\":\"7\",\"from\":3}},"
+        "\"node_info\":{\"short_name\":7,\"long_name\":{}}}"), ESP_OK);
     CHECK_MEM(cfg, &before, sizeof(before));
 }
 
@@ -179,45 +163,31 @@ static void test_from_json_clamps_numbers(void)
 {
     CHECK_EQ(config_from_json(
         "{\"network\":{\"mode\":99,\"ap_channel\":0},"
-        "\"port1\":{\"mode\":-3,\"universe_primary\":1e9,\"universe_secondary\":-50,"
-        "\"sacn_universe\":0,\"protocol_mode\":7,\"merge_mode\":-1,\"out_rate_hz\":1000,"
-        "\"break_us\":5,\"mab_us\":1e99,\"out_slots\":1,\"startup_scene\":300,"
-        "\"failsafe_scene\":-1e99,\"universe_offset\":99999,\"loss_behavior\":-7},"
-        "\"port2\":{\"loss_behavior\":40},"
-        "\"merge\":{\"timeout_seconds\":0,\"loss_behavior\":9.5},"
-        "\"node_info\":{\"sacn_priority\":255}}"), ESP_OK);
+        "\"port1\":{\"mode\":-3},\"port2\":{\"mode\":40},"
+        "\"merge\":{\"timeout_seconds\":0},\"node_info\":{\"led_brightness\":500},"
+        "\"outputs\":{\"universe\":{\"artnet\":1e9,\"sacn\":0,\"protocol_mode\":7,"
+        "\"merge_mode\":-1,\"wired_port\":9}}}"), ESP_OK);
     CHECK_EQ(cfg->network.mode, NET_MODE_LAST);
     CHECK_EQ(cfg->network.ap_channel, 1);
-    port_config_t *p = &cfg->ports[0];
-    CHECK_EQ(p->mode, DMX_MODE_DISABLED);
-    CHECK_EQ(p->universe_primary, CONFIG_ARTNET_UNIVERSE_MAX);
-    CHECK_EQ(p->universe_secondary, -1);
-    CHECK_EQ(p->sacn_universe, CONFIG_SACN_UNIVERSE_MIN);
-    CHECK_EQ(p->protocol_mode, PROTOCOL_MERGE_BOTH);
-    CHECK_EQ(p->merge_mode, MERGE_MODE_HTP);
-    CHECK_EQ(p->out_rate_hz, CONFIG_DMX_RATE_MAX);
-    CHECK_EQ(p->break_us, CONFIG_DMX_BREAK_MIN);
-    CHECK_EQ(p->mab_us, CONFIG_DMX_MAB_MAX);
-    CHECK_EQ(p->out_slots, CONFIG_DMX_SLOTS_MIN);
-    CHECK_EQ(p->startup_scene, 255);
-    CHECK_EQ(p->failsafe_scene, 0);
-    CHECK_EQ(p->universe_offset, 32767);
+    CHECK_EQ(cfg->ports[0].mode, DMX_MODE_DISABLED);
+    CHECK_EQ(cfg->ports[1].mode, DMX_MODE_RDM_RESPONDER);
     CHECK_EQ(cfg->merge.timeout_seconds, 1);
-    CHECK_EQ(p->loss_behavior, LOSS_AS_NODE);
-    CHECK_EQ(cfg->ports[1].loss_behavior, LOSS_LAST);
-    CHECK_EQ(cfg->merge.loss_behavior, LOSS_LAST);
-    CHECK_EQ(cfg->node_info.sacn_priority, 200);
+    CHECK_EQ(cfg->node_info.led_brightness, 100);
+    const out_universe_config_t *u = &cfg->outputs.universe;
+    CHECK_EQ(u->artnet, CONFIG_ARTNET_UNIVERSE_MAX);
+    CHECK_EQ(u->sacn, CONFIG_SACN_UNIVERSE_MIN);
+    CHECK_EQ(u->protocol_mode, PROTOCOL_MERGE_BOTH);
+    CHECK_EQ(u->merge_mode, MERGE_MODE_HTP);
+    CHECK_EQ(u->wired_port, CONFIG_DMX_PORTS);
     config_t c = *cfg;
     CHECK(!config_sanitize(&c));
 }
 
 static void test_bool_fields_accept_numbers(void)
 {
-    CHECK_EQ(config_from_json("{\"network\":{\"ap_always\":1},\"node_info\":{\"allow_ip_prog\":0},"
-                              "\"port1\":{\"rdm_enabled\":false}}"), ESP_OK);
+    CHECK_EQ(config_from_json("{\"network\":{\"ap_always\":1},\"node_info\":{\"allow_ip_prog\":0}}"), ESP_OK);
     CHECK(cfg->network.ap_always);
     CHECK(!cfg->node_info.allow_ip_prog);
-    CHECK(!cfg->ports[0].rdm_enabled);
 }
 
 static void test_long_strings_truncated(void)
@@ -305,6 +275,14 @@ static void test_update_problem(void)
         { "{\"network\":{\"wifi_profiles\":[{\"ssid\":\"A\",\"password\":\"\"}]}}", true },
         { "{\"network\":{\"wifi_profiles\":[{\"ssid\":\"A\",\"password\":\"1234567\"}]}}", false },
         { "{\"network\":{\"wifi_profiles\":[{\"ssid\":\"A\",\"password\":\"12345678\"}]}}", true },
+        { "{\"port1\":{\"mode\":2}}", true },                        /* DMX input */
+        { "{\"port1\":{\"mode\":4}}", true },                        /* RDM responder */
+        { "{\"port1\":{\"mode\":1}}", false },                       /* DMX output: never */
+        { "{\"port1\":{\"mode\":3}}", false },                       /* RDM controller: never */
+        { "{\"outputs\":{\"universe\":{\"merge_mode\":0}}}", true },
+        { "{\"outputs\":{\"universe\":{\"merge_mode\":2}}}", false },  /* HTP or LTP only */
+        { "{\"outputs\":{\"universe\":{\"from\":\"air\"}}}", false },
+        { "{\"outputs\":{\"universe\":5}}", false },
         { "[1,2]", false },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -320,169 +298,9 @@ static void test_update_problem(void)
     CHECK(config_ap_password_problem(NULL) != NULL);
 }
 
-/* ---- port rules ---------------------------------------------------------- */
-
-static void test_rule_problem(void)
-{
-    struct { port_rule_t r; bool ok; } cases[] = {
-        { { .type = PORT_RULE_PATCH, .channel = 1, .count = 512, .from = 1 }, true },
-        { { .type = PORT_RULE_PATCH, .channel = 101, .count = 10, .from = 503 }, true },
-        { { .type = PORT_RULE_PATCH, .channel = 101, .count = 10, .from = 504 }, false },  /* reads 513 */
-        { { .type = PORT_RULE_PATCH, .channel = 1, .count = 1, .from = 0 }, false },
-        { { .type = PORT_RULE_LIMIT, .channel = 512, .count = 1, .level = 255 }, true },
-        { { .type = PORT_RULE_LIMIT, .channel = 512, .count = 2, .level = 9 }, false },  /* past 512 */
-        { { .type = PORT_RULE_PARK, .channel = 0, .count = 1, .level = 9 }, false },
-        { { .type = PORT_RULE_PARK, .channel = 513, .count = 1, .level = 9 }, false },
-        { { .type = PORT_RULE_PARK, .channel = 1, .count = 0, .level = 9 }, false },
-        { { .type = 0, .channel = 1, .count = 1 }, false },
-        { { .type = PORT_RULE_LAST + 1, .channel = 1, .count = 1 }, false },
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        const char *why = config_port_rule_problem(&cases[i].r);
-        if ((why == NULL) != cases[i].ok) printf("    case %zu -> %s\n", i, why ? why : "accepted");
-        CHECK_EQ(why == NULL, cases[i].ok);
-    }
-    CHECK(config_port_rule_problem(NULL) != NULL);
-    CHECK_STR(config_port_rule_name(PORT_RULE_PATCH), "patch");
-    CHECK_STR(config_port_rule_name(PORT_RULE_LIMIT), "limit");
-    CHECK_STR(config_port_rule_name(PORT_RULE_PARK), "park");
-}
-
-static void test_rules_sanitize(void)
-{
-    port_config_t *p = &cfg->ports[0];
-    p->rules[0] = (port_rule_t){ .type = PORT_RULE_LIMIT, .channel = 1, .count = 4, .level = 50, .from = 7 };
-    p->rules[1] = (port_rule_t){ .type = PORT_RULE_PARK, .channel = 600, .count = 1, .level = 1 };   /* bad */
-    p->rules[2] = (port_rule_t){ .type = PORT_RULE_PATCH, .channel = 9, .count = 2, .from = 1, .level = 3 };
-    p->rules[5] = (port_rule_t){ .type = PORT_RULE_PARK, .channel = 1, .count = 1 };   /* past the count */
-    p->rule_count = 3;
-    CHECK(config_sanitize(cfg));
-    CHECK_EQ(p->rule_count, 2);
-    CHECK_EQ(p->rules[0].type, PORT_RULE_LIMIT);
-    CHECK_EQ(p->rules[0].from, 0);            /* only patches read channels */
-    CHECK_EQ(p->rules[1].type, PORT_RULE_PATCH);
-    CHECK_EQ(p->rules[1].level, 0);           /* only limits and parks have a level */
-    port_rule_t zero = {0};
-    for (int i = 2; i < CONFIG_PORT_RULES_MAX; i++) CHECK_MEM(&p->rules[i], &zero, sizeof(zero));
-    CHECK(!config_sanitize(cfg));
-
-    p->rule_count = 200;
-    CHECK(config_sanitize(cfg));
-    CHECK(p->rule_count <= CONFIG_PORT_RULES_MAX);
-}
-
-static void test_rules_json(void)
-{
-    const char *json =
-        "{\"port1\":{\"rules\":[{\"type\":\"patch\",\"channel\":101,\"count\":10,\"from\":1},"
-        "{\"type\":\"limit\",\"channel\":20,\"count\":2,\"level\":128},"
-        "{\"type\":\"park\",\"channel\":5,\"count\":1,\"level\":255}]}}";
-    CHECK_EQ(config_from_json(json), ESP_OK);
-    port_config_t *p = &cfg->ports[0];
-    CHECK_EQ(p->rule_count, 3);
-    CHECK_EQ(p->rules[0].type, PORT_RULE_PATCH);
-    CHECK_EQ(p->rules[0].from, 1);
-    CHECK_EQ(p->rules[1].level, 128);
-    CHECK_EQ(p->rules[2].channel, 5);
-    CHECK_EQ(cfg->ports[1].rule_count, 0);
-
-    /* Other port fields leave the rules alone; an empty list clears them */
-    CHECK_EQ(config_from_json("{\"port1\":{\"merge_mode\":1}}"), ESP_OK);
-    CHECK_EQ(p->rule_count, 3);
-    CHECK_EQ(config_from_json("{\"port1\":{\"rules\":[]}}"), ESP_OK);
-    CHECK_EQ(p->rule_count, 0);
-
-    /* A file with bad entries keeps the good ones */
-    CHECK_EQ(config_from_json(
-        "{\"port1\":{\"rules\":[{\"type\":\"spin\",\"channel\":1,\"count\":1,\"level\":1},"
-        "{\"type\":\"park\",\"channel\":3,\"count\":2,\"level\":\"x\"},"
-        "{\"type\":\"park\",\"channel\":3,\"count\":2,\"level\":9},"
-        "{\"type\":\"limit\",\"channel\":3.5,\"count\":2,\"level\":9},"
-        "{\"type\":\"limit\",\"channel\":1,\"count\":2,\"level\":256}]}}"), ESP_OK);
-    CHECK_EQ(p->rule_count, 1);
-    CHECK_EQ(p->rules[0].level, 9);
-
-    /* Written back out the same way */
-    char *out = NULL;
-    CHECK_EQ(config_to_json(&out), ESP_OK);
-    CHECK(strstr(out, "\"rules\":[{\"type\":\"park\",\"channel\":3,\"count\":2,\"level\":9}]") != NULL);
-    CHECK(strstr(out, "\"ap_captive\":true") != NULL);
-    free(out);
-}
-
-static void test_rules_update_problem(void)
-{
-    struct { const char *json; bool ok; } cases[] = {
-        { "{\"port1\":{\"rules\":[]}}", true },
-        { "{\"port2\":{\"rules\":[{\"type\":\"park\",\"channel\":1,\"count\":512,\"level\":0}]}}", true },
-        { "{\"port1\":{\"rules\":{}}}", false },
-        { "{\"port1\":{\"rules\":[{\"type\":\"park\",\"channel\":1,\"count\":1}]}}", false },
-        { "{\"port1\":{\"rules\":[{\"type\":\"patch\",\"channel\":1,\"count\":1}]}}", false },
-        { "{\"port1\":{\"rules\":[{\"type\":\"limit\",\"channel\":1,\"count\":1,\"level\":300}]}}", false },
-        { "{\"port1\":{\"rules\":[{\"type\":\"limit\",\"channel\":500,\"count\":20,\"level\":3}]}}", false },
-        { "{\"port1\":{\"rules\":[{\"type\":\"patch\",\"channel\":1,\"count\":20,\"from\":500}]}}", false },
-        { "{\"port1\":{\"rules\":[1]}}", false },
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        cJSON *doc = cJSON_Parse(cases[i].json);
-        CHECK(doc != NULL);
-        const char *problem = config_update_problem(doc);
-        if ((problem == NULL) != cases[i].ok) {
-            printf("    %s -> %s\n", cases[i].json, problem ? problem : "accepted");
-        }
-        CHECK_EQ(problem == NULL, cases[i].ok);
-        cJSON_Delete(doc);
-    }
-    /* Nine rules */
-    char json[1024] = "{\"port1\":{\"rules\":[";
-    for (int i = 0; i < 9; i++) {
-        strcat(json, i ? "," : "");
-        strcat(json, "{\"type\":\"park\",\"channel\":1,\"count\":1,\"level\":1}");
-    }
-    strcat(json, "]}}");
-    cJSON *doc = cJSON_Parse(json);
-    CHECK_STR(config_update_problem(doc), "At most 8 rules per port");
-    cJSON_Delete(doc);
-}
-
 /* Every list full and every string at its longest still fits the file,
  * with room for a 4-port board (the host build has 2 ports) */
 /* ---- local DMX (splitter / merger) -------------------------------------- */
-
-static void test_local_dmx_json(void)
-{
-    port_config_t *p = &cfg->ports[0];
-    CHECK_EQ(p->local_inputs, 0);
-    CHECK(!p->local_only);
-    CHECK_EQ(config_from_json("{\"port1\":{\"local_inputs\":[2],\"local_only\":true}}"), ESP_OK);
-    CHECK_EQ(p->local_inputs, 0x02);
-    CHECK(p->local_only);
-    CHECK_EQ(cfg->ports[1].local_inputs, 0);
-
-    char *out = NULL;
-    CHECK_EQ(config_to_json(&out), ESP_OK);
-    CHECK(strstr(out, "\"local_inputs\":[2],\"local_only\":true") != NULL);
-    CHECK(strstr(out, "\"local_inputs\":[],\"local_only\":false") != NULL);   /* port 2 */
-    free(out);
-
-    /* other port fields leave it alone; the list replaces the whole set */
-    CHECK_EQ(config_from_json("{\"port1\":{\"merge_mode\":1}}"), ESP_OK);
-    CHECK_EQ(p->local_inputs, 0x02);
-    CHECK_EQ(config_from_json("{\"port1\":{\"local_inputs\":[]}}"), ESP_OK);
-    CHECK_EQ(p->local_inputs, 0);
-    CHECK(!p->local_only);                    /* the network comes back */
-
-    /* its own port, ports the board does not have and junk are dropped */
-    CHECK_EQ(config_from_json(
-        "{\"port1\":{\"local_inputs\":[1,2,3,0,-1,1.5,\"2\",1e300,null],\"local_only\":true}}"), ESP_OK);
-    CHECK_EQ(p->local_inputs, 0x02);
-    CHECK(p->local_only);
-    CHECK_EQ(config_from_json("{\"port1\":{\"local_inputs\":[1]}}"), ESP_OK);
-    CHECK_EQ(p->local_inputs, 0);
-    CHECK(!p->local_only);
-    CHECK_EQ(config_from_json("{\"port1\":{\"local_inputs\":2}}"), ESP_OK);   /* not a list */
-    CHECK_EQ(p->local_inputs, 0);
-}
 
 static void test_parse_ipv4(void)
 {
@@ -501,135 +319,6 @@ static void test_parse_ipv4(void)
     CHECK(!config_parse_ipv4("10.2.70.1 ", &ip));
     CHECK(!config_parse_ipv4("a.b.c.d", &ip));
     CHECK(!config_parse_ipv4(NULL, &ip));
-}
-
-static void test_send_to_json(void)
-{
-    CHECK_EQ(cfg->ports[0].send_to, SEND_TO_ALL);
-    CHECK_EQ(config_from_json("{\"port1\":{\"send_to\":\"list\",\"send_list\":"
-                              "[\"10.0.0.5\",\"bad\",\"239.255.0.1\",\"10.0.0.6\"]}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[0].send_to, SEND_TO_LIST);
-    CHECK_EQ(cfg->ports[0].send_count, 2);      /* the bad and multicast ones dropped */
-    cJSON *o = config_port_to_json(&cfg->ports[0]);
-    const cJSON *list = cJSON_GetObjectItemCaseSensitive(o, "send_list");
-    CHECK(cJSON_GetArraySize(list) == 2);
-    CHECK(strcmp(cJSON_GetArrayItem(list, 1)->valuestring, "10.0.0.6") == 0);
-    CHECK(strcmp(cJSON_GetObjectItemCaseSensitive(o, "send_to")->valuestring, "list") == 0);
-    cJSON_Delete(o);
-
-    CHECK_EQ(config_from_json("{\"port1\":{\"send_to\":\"nodes\"}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[0].send_to, SEND_TO_NODES);
-    CHECK_EQ(cfg->ports[0].send_count, 2);      /* kept for later */
-    CHECK_EQ(config_from_json("{\"port1\":{\"send_to\":\"everywhere\"}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[0].send_to, SEND_TO_NODES);   /* unknown name ignored */
-
-    /* A list with nothing in it falls back to everyone */
-    CHECK_EQ(config_from_json("{\"port1\":{\"send_to\":\"list\",\"send_list\":[]}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[0].send_to, SEND_TO_ALL);
-}
-
-static void test_send_to_update_problem(void)
-{
-    const char *bad[] = {
-        "{\"port1\":{\"send_to\":\"everywhere\"}}",
-        "{\"port1\":{\"send_to\":3}}",
-        "{\"port1\":{\"send_list\":\"10.0.0.1\"}}",
-        "{\"port1\":{\"send_list\":[\"10.0.0.1\",\"10.0.0.2\",\"10.0.0.3\",\"10.0.0.4\",\"10.0.0.5\"]}}",
-        "{\"port1\":{\"send_list\":[\"10.0.0\"]}}",
-        "{\"port1\":{\"send_list\":[\"0.0.0.0\"]}}",
-        "{\"port1\":{\"send_list\":[\"255.255.255.255\"]}}",
-        "{\"port1\":{\"send_list\":[\"239.255.0.1\"]}}",
-        "{\"port1\":{\"send_to\":\"list\",\"send_list\":[]}}",
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        cJSON *d = cJSON_Parse(bad[i]);
-        CHECK(d != NULL);
-        CHECK(config_update_problem(d) != NULL);
-        cJSON_Delete(d);
-    }
-    cJSON *ok = cJSON_Parse("{\"port2\":{\"send_to\":\"list\",\"send_list\":[\"10.2.70.255\",\"10.2.70.20\"]}}");
-    CHECK(config_update_problem(ok) == NULL);
-    cJSON_Delete(ok);
-}
-
-static void test_send_to_sanitize(void)
-{
-    port_config_t *p = &cfg->ports[0];
-    p->send_to = 9;
-    p->send_count = 9;
-    CHECK(config_sanitize(cfg));
-    CHECK_EQ(p->send_to, SEND_TO_ALL);
-    CHECK(p->send_count <= CONFIG_SEND_LIST_MAX);
-    p->send_to = SEND_TO_LIST;
-    p->send_count = 0;
-    CHECK(config_sanitize(cfg));
-    CHECK_EQ(p->send_to, SEND_TO_ALL);
-    CHECK(!config_sanitize(cfg));
-}
-
-static void test_local_dmx_sanitize(void)
-{
-    port_config_t *p = &cfg->ports[1];
-    p->local_inputs = 0x03;                   /* port 2 from itself and port 1 */
-    p->local_only = true;
-    CHECK(config_sanitize(cfg));
-    CHECK_EQ(p->local_inputs, 0x01);
-    CHECK(p->local_only);
-    CHECK(!config_sanitize(cfg));
-    p->local_inputs = 0xF0;                   /* ports the board does not have */
-    CHECK(config_sanitize(cfg));
-    CHECK_EQ(p->local_inputs, 0);
-    CHECK(!p->local_only);                    /* nothing routed: network on */
-
-    /* the tester never routes one port to another */
-    p->local_inputs = 0x01;
-    port_config_t t;
-    config_tester_port_settings(cfg, 2, &t);
-    CHECK_EQ(t.local_inputs, 0);
-    CHECK(!t.local_only);
-}
-
-static void test_port_loss_and_delta(void)
-{
-    CHECK_EQ(cfg->ports[0].loss_behavior, LOSS_AS_NODE);   /* defaults */
-    CHECK(!cfg->ports[0].delta_output);
-    CHECK_EQ(config_from_json("{\"port1\":{\"loss_behavior\":4,\"delta_output\":true}}"), ESP_OK);
-    CHECK_EQ(cfg->ports[0].loss_behavior, LOSS_STOP_OUTPUT);
-    CHECK(cfg->ports[0].delta_output);
-    CHECK_EQ(cfg->ports[1].loss_behavior, LOSS_AS_NODE);   /* other ports untouched */
-
-    /* the tester sends raw levels: no loss behaviour of its own, continuous */
-    port_config_t t;
-    config_tester_port_settings(cfg, 1, &t);
-    CHECK_EQ(t.loss_behavior, LOSS_AS_NODE);
-    CHECK(!t.delta_output);
-}
-
-static void test_local_dmx_update_problem(void)
-{
-    struct { const char *json; bool ok; } cases[] = {
-        { "{\"port1\":{\"local_inputs\":[]}}", true },
-        { "{\"port1\":{\"local_inputs\":[2],\"local_only\":true}}", true },
-        { "{\"port2\":{\"local_inputs\":[1,1]}}", true },
-        { "{\"port1\":{\"local_inputs\":[1]}}", false },
-        { "{\"port2\":{\"local_inputs\":[1,2]}}", false },
-        { "{\"port1\":{\"local_inputs\":[3]}}", false },
-        { "{\"port1\":{\"local_inputs\":[0]}}", false },
-        { "{\"port1\":{\"local_inputs\":[1.5]}}", false },
-        { "{\"port1\":{\"local_inputs\":[\"2\"]}}", false },
-        { "{\"port1\":{\"local_inputs\":[1e300]}}", false },
-        { "{\"port1\":{\"local_inputs\":2}}", false },
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        cJSON *doc = cJSON_Parse(cases[i].json);
-        CHECK(doc != NULL);
-        const char *problem = config_update_problem(doc);
-        if ((problem == NULL) != cases[i].ok) {
-            printf("    %s -> %s\n", cases[i].json, problem ? problem : "accepted");
-        }
-        CHECK_EQ(problem == NULL, cases[i].ok);
-        cJSON_Delete(doc);
-    }
 }
 
 static void test_worst_case_config_fits(void)
@@ -653,18 +342,6 @@ static void test_worst_case_config_fits(void)
     cfg->network.ap_ssid[31] = '\0';
     memset(cfg->network.ap_password, '\\', 63);
     cfg->network.ap_password[63] = '\0';
-    for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
-        port_config_t *p = &cfg->ports[i];
-        for (int k = 0; k < CONFIG_PORT_RULES_MAX; k++) {
-            p->rules[k] = (port_rule_t){ .type = PORT_RULE_PATCH, .channel = 100, .count = 100, .from = 400 };
-        }
-        p->rule_count = CONFIG_PORT_RULES_MAX;
-        p->send_count = CONFIG_SEND_LIST_MAX;
-        for (int k = 0; k < CONFIG_SEND_LIST_MAX; k++) {
-            CHECK(config_parse_ipv4("192.168.100.200", &p->send_list[k]));
-            ((uint8_t *)&p->send_list[k])[3] = (uint8_t)(200 + k);
-        }
-    }
     snprintf(cfg->security.admin_hash, sizeof(cfg->security.admin_hash), "%064d", 1);
     snprintf(cfg->security.admin_salt, sizeof(cfg->security.admin_salt), "%032d", 2);
     cfg->security.admin_iterations = 100000;
@@ -674,14 +351,8 @@ static void test_worst_case_config_fits(void)
     CHECK_EQ(config_to_json(&json), ESP_OK);
     size_t len = strlen(json);
     free(json);
-    cJSON *port = config_port_to_json(&cfg->ports[0]);
-    char *pj = cJSON_PrintUnformatted(port);
-    size_t per_port = strlen(pj) + 16 + 100;   /* "portN": and a tester port */
-    free(pj);
-    cJSON_Delete(port);
-    size_t four = len + (4 - CONFIG_DMX_PORTS) * per_port;
-    printf("    worst case: %zu bytes, %zu with 4 ports (limit %d)\n", len, four, 8192);
-    CHECK(four < 8192 - 256);
+    printf("    worst case: %zu bytes (limit %d)\n", len, 8192);
+    CHECK(len < 8192 - 256);
 
     config_t want = *cfg;
     CHECK_EQ(config_save(), ESP_OK);
@@ -759,7 +430,7 @@ static void test_load_missing_file_saves_defaults(void)
 static void test_load_corrupt_file_uses_defaults(void)
 {
     config_t want = defaults();
-    cfg->ports[0].merge_mode = MERGE_MODE_LTP;
+    cfg->ports[0].mode = DMX_MODE_INPUT;
     host_storage_put("config.json", "{\"port1\":", 9);
     CHECK_EQ(config_load(), ESP_OK);
     CHECK_MEM(cfg, &want, sizeof(want));
@@ -894,15 +565,36 @@ static void test_load_oversized_file(void)
 
 static void test_load_legacy_file(void)
 {
-    /* No "version": sACN universes follow the Art-Net universe */
-    const char *legacy = "{\"port1\":{\"universe_primary\":5},\"port2\":{\"universe_primary\":0},"
+    /* A Ghostlight / Stage 1 file: no "version" (or below 3), per-port
+     * universes, a DMX output port, send_to: read and saved again slim */
+    const char *legacy = "{\"port1\":{\"mode\":1,\"universe_primary\":5,\"send_to\":\"all\"},"
+                         "\"port2\":{\"mode\":2,\"rules\":[]},"
+                         "\"tester\":{\"ports\":[{\"role\":\"send\"}]},"
+                         "\"merge\":{\"timeout_seconds\":7,\"loss_behavior\":2},"
+                         "\"node_info\":{\"sacn_priority\":150},"
                          "\"network\":{\"use_ethernet\":false}}";
     host_storage_put("config.json", legacy, strlen(legacy));
     CHECK_EQ(config_load(), ESP_OK);
-    CHECK_EQ(cfg->ports[0].sacn_universe, 5);
-    CHECK_EQ(cfg->ports[1].sacn_universe, 2);   /* universe 0 is not valid sACN */
+    CHECK_EQ(cfg->ports[0].mode, DMX_MODE_RDM_RESPONDER);   /* output: the board's default */
+    CHECK_EQ(cfg->ports[1].mode, DMX_MODE_INPUT);
+    CHECK_EQ(cfg->merge.timeout_seconds, 7);
     CHECK_EQ(cfg->network.mode, NET_MODE_WIFI);
     CHECK_EQ(host_storage_writes, 1);           /* upgraded file written back */
+    size_t len = 0;
+    const char *file = host_storage_get("config.json", &len);
+    CHECK(file != NULL);
+    char saved[8192] = {0};
+    memcpy(saved, file, len < sizeof(saved) - 1 ? len : sizeof(saved) - 1);   /* not terminated */
+    CHECK(strstr(saved, "\"version\":3") != NULL);
+    CHECK(strstr(saved, "send_to") == NULL);
+    CHECK(strstr(saved, "tester") == NULL);
+    CHECK(strstr(saved, "universe_primary") == NULL);
+
+    /* a version 3 file that needs nothing is not written again */
+    host_storage_writes = 0;
+    config_init();
+    CHECK_EQ(config_load(), ESP_OK);
+    CHECK_EQ(host_storage_writes, 0);
 }
 
 static void test_load_bad_credentials_dropped(void)
@@ -921,39 +613,25 @@ static void test_sanitize_clamps_every_field(void)
     config_t c = *cfg, d = defaults();
     c.network.mode = 200;
     c.network.ap_channel = 14;
-    for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
-        port_config_t *p = &c.ports[i];
-        p->mode = (dmx_mode_t)9;
-        p->universe_primary = 40000;
-        p->universe_secondary = -2;
-        p->sacn_universe = 64000;
-        p->protocol_mode = (protocol_mode_t)5;
-        p->merge_mode = (merge_mode_t)-1;
-        p->out_rate_hz = 45;
-        p->break_us = 91;
-        p->mab_us = 1001;
-        p->out_slots = 23;
-        p->loss_behavior = LOSS_LAST + 1;
-    }
+    for (int i = 0; i < CONFIG_DMX_PORTS; i++) c.ports[i].mode = (dmx_mode_t)9;
     c.merge.timeout_seconds = 61;
-    c.merge.loss_behavior = (loss_behavior_t)(LOSS_LAST + 1);
-    c.node_info.sacn_priority = 201;
+    c.node_info.led_brightness = 101;
+    out_universe_config_t *u = &c.outputs.universe;
+    u->from = OUT_FROM_LAST + 1;
+    u->precedence = OUT_PREC_LAST + 1;
+    u->protocol_mode = PROTOCOL_MERGE_BOTH + 1;
+    u->merge_mode = MERGE_MODE_LAST;           /* HTP or LTP only */
+    u->artnet = CONFIG_ARTNET_UNIVERSE_MAX + 1;
+    u->sacn = CONFIG_SACN_UNIVERSE_MAX + 1;
     CHECK(config_sanitize(&c));
     CHECK_MEM(&c, &d, sizeof(c));            /* every field back to its default */
 
-    /* the other end of each range */
+    /* the other end of each range, and modes that send */
     c.network.ap_channel = 0;
-    for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
-        port_config_t *p = &c.ports[i];
-        p->sacn_universe = 0;
-        p->out_rate_hz = 0;
-        p->break_us = 1001;
-        p->mab_us = 11;
-        p->out_slots = 513;
-        p->universe_secondary = -32768;
-        p->loss_behavior = LOSS_AS_NODE - 1;
-    }
     c.merge.timeout_seconds = 0;
+    c.outputs.universe.sacn = 0;
+    c.ports[0].mode = DMX_MODE_OUTPUT;
+    c.ports[1].mode = DMX_MODE_RDM_MASTER;
     CHECK(config_sanitize(&c));
     CHECK_MEM(&c, &d, sizeof(c));
 }
@@ -963,24 +641,25 @@ static void test_sanitize_keeps_range_edges(void)
     config_t c = *cfg;
     c.network.mode = NET_MODE_LAST;
     c.network.ap_channel = 13;
-    port_config_t *p = &c.ports[0];
-    p->mode = DMX_MODE_DISABLED;
-    p->universe_primary = CONFIG_ARTNET_UNIVERSE_MAX;
-    p->universe_secondary = CONFIG_ARTNET_UNIVERSE_MAX;
-    p->sacn_universe = CONFIG_SACN_UNIVERSE_MAX;
-    p->protocol_mode = PROTOCOL_ARTNET_ONLY;
-    p->merge_mode = MERGE_MODE_DISABLE;
-    p->out_rate_hz = CONFIG_DMX_RATE_MIN;
-    p->break_us = CONFIG_DMX_BREAK_MAX;
-    p->mab_us = CONFIG_DMX_MAB_MIN;
-    p->out_slots = CONFIG_DMX_SLOTS_MIN;
-    p->loss_behavior = LOSS_LAST;
-    p->delta_output = true;
-    c.ports[1].loss_behavior = LOSS_HOLD_LAST_LOOK;
+    c.ports[0].mode = DMX_MODE_DISABLED;
+    c.ports[1].mode = DMX_MODE_INPUT;
+    out_universe_config_t *u = &c.outputs.universe;
+    u->artnet = CONFIG_ARTNET_UNIVERSE_MAX;
+    u->sacn = CONFIG_SACN_UNIVERSE_MAX;
+    u->protocol_mode = PROTOCOL_ARTNET_ONLY;
+    u->merge_mode = MERGE_MODE_LTP;
+    u->from = OUT_FROM_LAST;
+    u->precedence = OUT_PREC_LAST;
+    u->wired_port = CONFIG_DMX_PORTS;
     c.merge.timeout_seconds = 1;
-    c.merge.loss_behavior = LOSS_LAST;
-    c.node_info.sacn_priority = 0;
+    c.node_info.led_brightness = 0;           /* LED off */
     config_t before = c;
+    CHECK(!config_sanitize(&c));
+    CHECK_MEM(&c, &before, sizeof(c));
+    c.merge.timeout_seconds = 60;
+    u->sacn = CONFIG_SACN_UNIVERSE_MIN;
+    u->artnet = 0;
+    before = c;
     CHECK(!config_sanitize(&c));
     CHECK_MEM(&c, &before, sizeof(c));
 }
@@ -1089,7 +768,6 @@ int main(void)
     RUN(test_bad_json_leaves_config_alone);
     RUN(test_wrong_types_ignored);
     RUN(test_from_json_clamps_numbers);
-    RUN(test_port_loss_and_delta);
     RUN(test_bool_fields_accept_numbers);
     RUN(test_long_strings_truncated);
     RUN(test_web_api_cannot_set_credentials);
@@ -1115,17 +793,7 @@ int main(void)
     RUN(test_sanitize_names_and_passwords);
     RUN(test_sanitize_credentials);
     RUN(test_update_problem);
-    RUN(test_rule_problem);
-    RUN(test_rules_sanitize);
-    RUN(test_rules_json);
-    RUN(test_rules_update_problem);
-    RUN(test_local_dmx_json);
-    RUN(test_local_dmx_sanitize);
     RUN(test_parse_ipv4);
-    RUN(test_send_to_json);
-    RUN(test_send_to_update_problem);
-    RUN(test_send_to_sanitize);
-    RUN(test_local_dmx_update_problem);
     RUN(test_worst_case_config_fits);
     RUN(test_public_json_has_no_secrets);
     RUN(test_boot_notice);

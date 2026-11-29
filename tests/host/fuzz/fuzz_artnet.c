@@ -15,7 +15,7 @@ static void touch(const void *p, size_t n)
 }
 
 static void on_dmx(uint16_t universe, const uint8_t *data, uint16_t length,
-                   uint8_t sequence, uint32_t source_ip, void *ctx)
+                   uint8_t sequence, uint32_t source_ip, uint32_t sender, void *ctx)
 {
     if (length == 0 || length > 512 || universe > 0x7FFF) __builtin_trap();
     touch(data, length);

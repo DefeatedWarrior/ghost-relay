@@ -73,10 +73,6 @@
                                   BOARD_MODE_BIT(BOARD_MODE_INPUT) | \
                                   BOARD_MODE_BIT(BOARD_MODE_RDM_RESPONDER))
 
-/* Where an input port sends its DMX (same numbers as send_to_t) */
-#define BOARD_SEND_TO_ALL        0
-#define BOARD_SEND_TO_NONE       3
-
 /* Output drivers (board_hw.h: board_output_group_t.driver) */
 #define BOARD_RELAY_NONE         0
 #define BOARD_RELAY_GPIO         1   /* one GPIO per switch channel */
@@ -94,16 +90,14 @@
 #endif
 #define BOARD_NONE_PER_PORT     BOARD_PER_PORT(-1)
 
-/* DMX port modes allowed (BOARD_MODE_BIT of each), default mode, default
- * send-to of an input port */
+/* DMX port modes allowed (BOARD_MODE_BIT of each) and default mode. Ghost
+ * Relay never sends DMX frames (Will, 29 November 2026): board_hw.c masks
+ * every port with BOARD_MODES_RECEIVE whatever a board file says. */
 #ifndef BOARD_DMX_MODES
-#define BOARD_DMX_MODES          BOARD_PER_PORT(BOARD_MODES_ALL)
+#define BOARD_DMX_MODES          BOARD_PER_PORT(BOARD_MODES_RECEIVE)
 #endif
 #ifndef BOARD_DMX_DEFAULT_MODE
-#define BOARD_DMX_DEFAULT_MODE   BOARD_PER_PORT(BOARD_MODE_OUTPUT)
-#endif
-#ifndef BOARD_DMX_DEFAULT_SEND_TO
-#define BOARD_DMX_DEFAULT_SEND_TO BOARD_PER_PORT(BOARD_SEND_TO_ALL)
+#define BOARD_DMX_DEFAULT_MODE   BOARD_PER_PORT(BOARD_MODE_RDM_RESPONDER)
 #endif
 /* Outputs on GPIO pins (relays). BOARD_RELAY_GPIO_LIST: one pin per channel. */
 #ifndef BOARD_RELAY_DRIVER

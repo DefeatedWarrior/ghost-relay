@@ -16,7 +16,47 @@ load even on a board with PSRAM.
 
 No run-time figures yet: nothing has run on relay hardware.
 
-## Stage 1, relay output (29 November 2026, not committed yet)
+## Strip-down: one output universe, receive only (29 November 2026)
+
+Will's strip-down (DESIGN.md, "Strip-down"): no DMX to network, no DMX
+output, no scenes, DMX tools, tester, port rules, signal check or RDM
+finder, one output universe, one simple web page. Compiled only: nothing
+has run on hardware. No compiler warnings in any build. `make -C tests/host
+test` passed 292 tests in 15 suites, plus the fuzz seed replays (the suites
+for the removed features went with them). Fuzzers not run this time.
+
+| Build | App image | App slot | Slot free | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|---|---|
+| `relay8-pico` | 1,105,200 B | 1,835,008 B | 729,808 B (40%) | 51,724 B used, 129,012 B left (28.6%) | 108,314 B used, 22,758 B left (82.6%) |
+| `relay8-pico-minimal` | 1,043,376 B | 1,835,008 B | 791,632 B (43%) | 49,620 B used, 131,116 B left (27.5%) | 104,978 B used, 26,094 B left (80.1%) |
+| `esp32-devkitc` | 1,155,520 B | 1,835,008 B | 679,488 B (37%) | 52,988 B used, 127,748 B left (29.3%) | 114,782 B used, 16,290 B left (87.6%) |
+| `esp32-devkitc-minimal` | 1,044,144 B | 1,835,008 B | 790,864 B (43%) | 50,476 B used, 130,260 B left (27.9%) | 104,978 B used, 26,094 B left (80.1%) |
+| `esp32s3-devkitc` | 1,102,416 B | 1,703,936 B | 601,520 B (35%) | 137,495 B used, 208,361 B left (39.8%) | n/a (S3 D/IRAM shared) |
+
+Against Stage 1, `relay8-pico` reserves 26 KB less static DRAM (the per-port
+universes, scene store, tester and second merge slot buffers) and its image
+is 100 KB smaller. IRAM barely moves: the DMX driver's IRAM code is still
+there (the unused output and RDM controller paths are a later clean-up).
+
+The LED brightness setting added 560 B to the `relay8-pico` image and no
+static DRAM or IRAM.
+
+After the clean-up (receive-only `dmx_handler.c`, same day): every build
+without warnings, 297 host tests in 15 suites, each fuzzer 30 s with no
+crash. Compiled only.
+
+| Build | App image | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|
+| `relay8-pico` | 1,100,576 B | 51,564 B used, 129,172 B left (28.5%) | 107,658 B used, 23,414 B left (82.1%) |
+| `relay8-pico-minimal` | 1,038,480 B | 49,452 B used, 131,284 B left (27.4%) | 104,322 B used, 26,750 B left (79.6%) |
+| `esp32-devkitc` | 1,152,192 B | 52,652 B used, 128,084 B left (29.1%) | 114,550 B used, 16,522 B left (87.4%) |
+| `esp32-devkitc-minimal` | 1,039,120 B | 50,132 B used, 130,604 B left (27.7%) | 104,322 B used, 26,750 B left (79.6%) |
+| `esp32s3-devkitc` | 1,097,552 B | 136,587 B used, 209,269 B left (39.5%) | n/a (S3 D/IRAM shared) |
+
+`relay8-pico` lost 4.6 KB of image and 656 B of IRAM. Most of the DMX IRAM
+is the vendored `esp_dmx` UART interrupt, which receiving needs.
+
+## Stage 1, relay output (29 November 2026)
 
 Ghost Relay 0.1.0 with Stage 1. Compiled only: nothing has run on hardware.
 No compiler warnings in any build. `make -C tests/host test` passed 362

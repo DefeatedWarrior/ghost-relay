@@ -26,7 +26,6 @@
 #include "board.h"
 #include "config_manager.h"
 #include "network_manager.h"
-#include "dmx_tester.h"
 
 #if CONFIG_ESP_CONSOLE_UART
 #define SETUP_UART 1
@@ -195,16 +194,9 @@ static cJSON *cmd_info(void)
     cJSON_AddBoolToObject(f, "ethernet", SETUP_HAS(CONFIG_NODE_ETHERNET));
     cJSON_AddBoolToObject(f, "sacn", SETUP_HAS(CONFIG_NODE_SACN));
     cJSON_AddBoolToObject(f, "rdm", SETUP_HAS(CONFIG_NODE_RDM));
-    cJSON_AddBoolToObject(f, "scenes", SETUP_HAS(CONFIG_NODE_SCENES));
-    cJSON_AddBoolToObject(f, "dmx_tools", SETUP_HAS(CONFIG_NODE_DMX_TOOLS));
-    cJSON_AddBoolToObject(f, "tester", SETUP_HAS(CONFIG_NODE_TESTER));
     cJSON_AddBoolToObject(f, "web_log", SETUP_HAS(CONFIG_NODE_WEB_LOG));
     cJSON_AddBoolToObject(f, "mdns", SETUP_HAS(CONFIG_NODE_MDNS));
 
-    const config_t *c = config_get();
-    cJSON *t = cJSON_AddObjectToObject(r, "tester");
-    cJSON_AddBoolToObject(t, "enabled", dmx_tester_enabled());
-    cJSON_AddBoolToObject(t, "next_boot", c && c->tester.enabled);
     const char *notice = config_boot_notice();
     if (notice) cJSON_AddStringToObject(r, "settings_notice", notice);
 
@@ -241,10 +233,8 @@ static cJSON *cmd_set(const cJSON *req)
     }
     ESP_LOGI(TAG, "Settings changed over USB");
 
-    const config_t *c = config_get();
     cJSON *r = ok_reply();
-    /* Switching tester mode on or off takes a restart */
-    cJSON_AddBoolToObject(r, "restart_needed", c && c->tester.enabled != dmx_tester_enabled());
+    cJSON_AddBoolToObject(r, "restart_needed", false);
     return r;
 }
 

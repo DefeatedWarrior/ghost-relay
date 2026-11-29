@@ -229,14 +229,12 @@ static void test_patch_consecutive(void)
     output_patch_t p;
     memset(&p, 0, sizeof(p));
     p.mode = OUTPUT_PATCH_CONSECUTIVE;
-    p.universe = 2;
     p.start = 505;
     CHECK(!output_patch_sanitize(&p, &cfg));
-    output_patch_entry_t r[OUTPUT_MAX];
+    uint16_t r[OUTPUT_MAX];
     output_patch_resolve(&p, &cfg, r);
-    CHECK_EQ(r[0].universe, 2); CHECK_EQ(r[0].address, 505);
-    CHECK_EQ(r[7].address, 512);
-    CHECK_EQ(output_patch_universes(&p, &cfg), 0x02);
+    CHECK_EQ(r[0], 505);
+    CHECK_EQ(r[7], 512);
     p.start = 506;                                  /* relay 8 would be past 512 */
     CHECK(output_patch_sanitize(&p, &cfg));
     CHECK_EQ(p.start, 505);
@@ -249,7 +247,7 @@ static void test_patch_consecutive(void)
     CHECK_EQ(output_patch_footprint(&cfg), 9);
     p.start = 10;
     output_patch_resolve(&p, &cfg, r);
-    CHECK_EQ(r[0].address, 10); CHECK_EQ(r[1].address, 12);
+    CHECK_EQ(r[0], 10); CHECK_EQ(r[1], 12);
 }
 
 static void test_patch_custom(void)
@@ -258,23 +256,24 @@ static void test_patch_custom(void)
     output_patch_t p;
     memset(&p, 0, sizeof(p));
     p.mode = OUTPUT_PATCH_CUSTOM;
-    p.universe = 1;
     p.start = 1;
-    p.custom[0] = (output_patch_entry_t){1, 10};
-    p.custom[1] = (output_patch_entry_t){4, 512};
-    p.custom[2] = (output_patch_entry_t){0, 0};       /* not patched */
+    p.custom[0] = 10;
+    p.custom[1] = 512;
+    p.custom[2] = 0;                                /* not patched */
     CHECK(!output_patch_sanitize(&p, &cfg));
-    output_patch_entry_t r[OUTPUT_MAX];
+    uint16_t r[OUTPUT_MAX];
     output_patch_resolve(&p, &cfg, r);
-    CHECK_EQ(r[0].universe, 1); CHECK_EQ(r[0].address, 10);
-    CHECK_EQ(r[1].universe, 4); CHECK_EQ(r[1].address, 512);
-    CHECK_EQ(r[2].universe, 0);
-    CHECK_EQ(output_patch_universes(&p, &cfg), 0x09);
-    p.custom[0] = (output_patch_entry_t){9, 600};
-    p.custom[1] = (output_patch_entry_t){2, 0};
+    CHECK_EQ(r[0], 10);
+    CHECK_EQ(r[1], 512);
+    CHECK_EQ(r[2], 0);
+    p.custom[0] = 600;
     CHECK(output_patch_sanitize(&p, &cfg));
-    CHECK_EQ(p.custom[0].universe, 0); CHECK_EQ(p.custom[0].address, 0);
-    CHECK_EQ(p.custom[1].address, 1);
+    CHECK_EQ(p.custom[0], 512);
+    /* a 16-bit channel can't start at 512 */
+    cfg.ch[1].kind = OUTPUT_KIND_LEVEL;
+    cfg.ch[1].wide = true;
+    CHECK(output_patch_sanitize(&p, &cfg));
+    CHECK_EQ(p.custom[1], 511);
 }
 
 static void test_names(void)

@@ -74,7 +74,7 @@ Pin headers live in `components/board/include/`. Settings files live in
 
 **Partition tables differ between boards.** The app slots and LittleFS sit at
 different addresses on each board. If you flash a device with a build made for
-another board, the stored settings and scenes are lost.
+another board, the stored settings are lost.
 
 Ghostlight's own boards (`esp-node-2rdm`, `ghostlight-rev1`) were dropped in
 Stage 1: Ghost Relay builds for relay units and the two DevKitCs only.
@@ -92,13 +92,10 @@ are on by default.
 | Switch | When it is off |
 |---|---|
 | `CONFIG_NODE_ETHERNET` | Wi-Fi only. The W5500 driver is not started. |
-| `CONFIG_NODE_SACN` | Art-Net only. Ports set to sACN fall back to Art-Net. |
-| `CONFIG_NODE_RDM` | No RDM controller or responder modes and no ArtTod/ArtRdm. RDM ports become plain outputs or inputs. |
-| `CONFIG_NODE_SCENES` | No scenes, no power-on scene, no failsafe scene. A "scene" failsafe falls back to blackout. |
-| `CONFIG_NODE_DMX_TOOLS` | No test patterns and no loopback self-test. |
+| `CONFIG_NODE_SACN` | Art-Net only. The output universe falls back to Art-Net. |
+| `CONFIG_NODE_RDM` | No RDM responder mode: a responder port becomes a plain DMX input. |
 | `CONFIG_NODE_WEB_LOG` | The web UI can't show the log. `CONFIG_NODE_WEB_LOG_KB` sets the log size when the switch is on. |
 | `CONFIG_NODE_MDNS` | No `http://<name>.local/`. |
-| `CONFIG_NODE_TESTER` | No DMX tester mode (needs `CONFIG_NODE_DMX_TOOLS`). |
 | `CONFIG_NODE_SERIAL_SETUP` | No USB setup: the browser flasher can install the firmware but not set it up, and the console port only carries the log. |
 
 To switch features for one board, run `tools/build.sh <board> menuconfig`.
@@ -113,8 +110,8 @@ BUILD_DIR=build-minimal EXTRA_DEFAULTS=tools/ci/minimal.defaults tools/build.sh 
 
 Settings saved by a firmware that had a feature can still be loaded by one
 that doesn't. `config_sanitize()` in `components/config_manager` maps them to
-the nearest thing that is built in, for example RDM controller becomes
-output and sACN becomes Art-Net.
+the nearest thing that is built in, for example RDM responder becomes DMX
+input and sACN becomes Art-Net.
 
 ### How a switch works (rules for the code)
 
@@ -139,12 +136,11 @@ output and sACN becomes Art-Net.
 main/                 the application: wires the components together
   main.c              start-up order, main loop, mDNS, statistics, OTA mark
   app.h               shared state (g_app), event bits, prototypes
-  app_routing.c       network <-> DMX: Art-Net/sACN receive, DMX input send, sync
+  app_routing.c       Art-Net / sACN / wired DMX -> the output universe, sync
   app_artnet.c        ArtPollReply status, ArtAddress, ArtIpProg
-  app_config.c        applies the settings to the running ports
-  app_scenes.c        power-on scenes, ArtAddress failsafe record
+  app_config.c        applies the settings: ports, output universe, RDM responder info
   app_indicator.c     status LED (relay-unit patterns), port LEDs, factory-reset button
-  app_outputs.c       output task: output universes -> patch -> engine -> drivers
+  app_outputs.c       output task: output universe -> patch -> engine -> drivers
   app_power_reset.c   five quick power-ups reset the settings
   app_boot_guard.c    boot-loop guard (safe mode)
   Kconfig.projbuild   board choice and feature switches
@@ -154,30 +150,21 @@ components/
                       the pin registry (board_pin_claim())
   outputs             output engine (switch / level channels, patch), output
                       drivers (out_gpio.c: relays), input driver interface
-  config_manager      settings (JSON in LittleFS), defaults, sanitising
-  dmx_handler         DMX/RDM ports on top of esp_dmx (one task per port)
+  config_manager      settings (JSON in LittleFS), defaults, sanitising, migration
+  dmx_handler         DMX ports on top of esp_dmx: DMX input and RDM responder
+                      only (refuses the sending modes)
   esp_dmx             DMX/RDM UART driver (vendored, with local fixes)
-  merge_engine        per-port HTP/LTP/priority merge of network sources
-                      (and of another port's DMX input, see "DMX splitter / merger")
-  port_rules          per-port channel rules (patch, limit, park) on what goes out
-  source_monitor      every Art-Net / sACN sender heard, for the signal check,
-                      and the other Art-Net nodes (their ArtPollReply)
+  merge_engine        HTP/LTP/priority merge of the sources of the output
+                      universe (slot MERGE_SLOT_OUT)
   artnet_receiver     Art-Net 4 node (ArtPoll/Reply, ArtDmx, ArtAddress, ...)
-  artnet_transmitter  ArtDmx out for DMX input ports
   sacn_receiver       E1.31 receive, multicast groups, sync, universe discovery
-  sacn_transmitter    E1.31 out for DMX input ports
-  rdm_bridge          RDM over Art-Net (ArtTod*, ArtRdm)
-  scene_manager       scenes stored in LittleFS, fades
-  dmx_tools           test patterns, loopback self-test
-  dmx_tester          tester mode: levels to send, receive statistics, flicker watch
   serial_setup        settings over the console UART / native USB (browser flasher)
   network_manager     Ethernet / Wi-Fi / AP with automatic fallback;
                       captive_dns.c answers DNS for devices on the node's own AP
   web_server          HTTP API and the web UI (web_ui/, built into web_files.h);
-                      web_tools.c = diagnostics and tools, web_tester.c = /api/tester,
-                      web_signal.c = /api/network/sources, /api/network/nodes
-                      and the captive redirect, web_outputs.c = /api/outputs,
-                      fw_tag.c = board check on uploads
+                      web_tools.c = log, crash dump, health, identify,
+                      web_signal.c = the captive redirect, web_outputs.c =
+                      /api/outputs, fw_tag.c = board check on uploads
   led_manager         WS2812 status LED
   diag                log ring buffer, reset reason, core dump, memory / stacks
   storage_manager     LittleFS mount, whole-file writes (temp file + rename)
@@ -189,7 +176,7 @@ tests/host/           unit tests and fuzzers that run on a PC (see "Tests")
 ```
 
 Callbacks from the network and DMX tasks only read the routing table
-(`g_app.route`) and set event bits. Anything slow or stateful runs on the
+(`g_app.out`) and set event bits. Anything slow or stateful runs on the
 main task (`app_main`'s loop in `main.c`).
 
 After you edit anything in `components/web_server/web_ui/`, regenerate the
@@ -198,180 +185,37 @@ embedded copy with `python3 tools/gen_web_files.py`.
 ### Working on the web UI without hardware
 
 `python3 tools/ui_mock.py` serves `web_ui/` at http://localhost:8090/ and
-fakes every API endpoint and the level WebSocket, with simulated DMX (a
-console on the inputs, one flickering channel, a signal loss every 45 s), RDM
-fixtures and a log. It fakes a `relay8-pico` (one receive-only port, 8
-relays following port 1) unless you pass `--board esp32-devkitc`. `--tester` starts in tester mode, `--no-ethernet`,
-`--ports N` and `--off rdm,scenes,...` mimic other builds, `--setup`
-shows the first-run setup and `--no-login` starts with sign-in turned off.
-`--signal good|offbyone|nothing|filtered|lossy|multicast` picks what the
-signal check hears. It needs nothing beyond Python 3.
+fakes the API of a `relay8-pico` (one receive-only port, 8 relays) with
+changing levels. `--outputs N` sets the relay count, `--off` leaves features
+out, `--setup` shows the first-run setup, `--notice` a settings notice,
+`--safe-mode` starts in safe mode and `--no-login` starts with sign-in
+turned off. It needs nothing beyond Python 3.
 
-## Channel rules
+## What Ghost Relay receives
 
-Each port's settings have a `rules` list (at most 8), applied to what an
-output port sends, after the merge and before the DMX frame goes out
-(`app_dmx_frame_source` in `main/app_routing.c`, through `port_rules`):
+Since Will's strip-down (`docs/DESIGN.md`) the unit is a receiver with one
+output universe:
 
-```json
-"port1": {"rules": [
-  {"type": "patch", "channel": 101, "count": 10, "from": 1},
-  {"type": "limit", "channel": 20,  "count": 2,  "level": 128},
-  {"type": "park",  "channel": 5,   "count": 1,  "level": 255}
-]}
-```
-
-All patches go first and each reads the levels as they arrived, so two
-patches can swap blocks. Then limits cap channels, then parks set them.
-`config_port_rule_problem()` checks a rule; `POST /api/config` and USB
-`set` refuse a list with a bad rule, while a settings file keeps the good
-rules and drops the bad ones. A posted `rules` list replaces the port's
-whole list (`[]` clears it). Rules do nothing in tester mode or while a DMX
-tools test pattern runs. Scenes and the failsafe record what arrives,
-before the rules.
-
-## DMX splitter / merger
-
-An output port can take other ports' DMX input (boards with 2 or more
-ports). The web UI sets one input per port ("DMX from another port" in the
-port's settings); the setting itself takes a list, so a board with more
-ports could merge several.
+- Art-Net (the universe's Port-Address), sACN (its universe) and the DMX
+  port set as input or RDM responder feed merge slot `MERGE_SLOT_OUT`.
+  `from` picks both, wired only or network only; `precedence` sets the wired
+  source's priority (100 highest wins, 201 wired first, 1 network first);
+  `merge_mode` is HTP or LTP.
+- Merge loss is "hold last look": each output channel applies its own loss
+  action. A wired port that stops is taken out of the merge at once.
+- Nothing is sent: no ArtDmx or sACN out, no DMX out. RDM replies are the
+  only bytes on the DMX line.
+- An Art-Net source is its IP address plus a `sender` (UDP source port
+  and the ArtDmx Physical byte), so two programs on one computer are two
+  sources.
+- ArtPollReply lists one output port (bind index 1). Other nodes' replies
+  are parsed only to warn about an IP address clash (`app_routing.c`).
 
 ```json
-"port1": {"local_inputs": [2, 4], "local_only": false}
+"outputs": {"universe": {"artnet": 0, "sacn": 1, "protocol_mode": 4, "merge_mode": 0,
+                         "from": "both", "wired_port": 1, "precedence": "highest"},
+            "patch": {"mode": "consecutive", "start": 1, "custom": [0, 0, 0, 0, 0, 0, 0, 0]}}
 ```
-
-`local_inputs` lists the input ports (never the port itself; stored as a
-bit mask, bit p-1 = port p); `local_only` drops the network for that port
-and is cleared while the list is empty. `app_on_dmx_input()` hands every
-received frame to each output port that takes it (`feed_local_outputs()` in
-`main/app_routing.c`) as a merge engine source with protocol
-`SOURCE_PROTOCOL_DMX_IN` (the input port number stands in for the sender's
-address, so it never matches an Art-Net sender). Each input joins the
-port's other sources under its merge mode, and the protocol filter never
-drops it. With `local_only` the port ignores Art-Net and sACN
-(`app_on_*_dmx` skip it, its sACN universe is not joined). With exactly one
-input and no network it is a splitter: it triggers its output on every
-input frame, so the DMX goes out right after it arrives instead of at the
-port's own refresh rate (with several inputs it keeps its refresh rate).
-The output still uses its own slot count, break and MAB; RDM does not pass
-through. A lost input is handled like a lost network source (merge timeout,
-then the failsafe). The input port keeps sending to the network as before.
-An input the port no longer takes is dropped from the merge at once.
-Nothing is routed in tester mode or during the loopback self-test.
-
-## Loss behaviour and delta output
-
-Each output port can have its own behaviour for when every source is lost,
-or follow the node's (`merge.loss_behavior`, "Merging and failsafe"):
-
-```json
-"port1": {"loss_behavior": 4, "delta_output": true}
-```
-
-`loss_behavior` is -1 for the node's (the default), or 0 hold the last look,
-1 blackout, 2 full, 3 the port's failsafe scene (only with scenes built in),
-4 stop output. "Stop output" sends nothing at all until a source comes
-back, so the fixtures do what they do on a DMX loss (most hold, some fade
-out): the frame source (`app_dmx_frame_source()`) returns false while
-`merge_engine_output_stopped()` says so, and the output task skips the
-frame. A local layer (a scene, the web console) keeps the output going.
-The node's own setting can also be "stop output". ArtAddress AcFail*
-commands set the port's own value when it has one, otherwise the node's,
-and each port's ArtPollReply reports its own failsafe in Status3 (stop
-output reports hold, as Art-Net has no code for it).
-
-Delta output (`delta_output`, ArtAddress AcStyleDelta 0xA0 / AcStyleConst
-0xB0, GoodOutputB bit 6 clear) still looks at the levels at the port's
-refresh rate but sends a frame only when they changed, and the same frame
-again every 800 ms (`DMX_DELTA_KEEPALIVE_MS`, as sACN repeats unchanged
-data) so fixtures don't see a loss. It follows content, not packets:
-consoles often resend unchanged data at full rate. Scenes, fades and test
-patterns change the levels too, so they need nothing special. Tester mode
-always sends continuously and has no loss behaviour of its own.
-
-ArtPollReply's VersInfo is the major and minor number of `PROJECT_VER`
-(1.2.0 gives 0x0102); it used to be fixed at 1.0.
-
-## Other Art-Net nodes
-
-`artnet_receiver` parses other nodes' ArtPollReply
-(`artnet_parse_poll_reply()`), before the filter that drops the node's own
-packets: a reply from (or naming) this node's IP address with a different
-MAC address is an IP address clash. `source_monitor` keeps one row per node
-and BindIndex for 30 s. Art-Net 4 nodes answer the poller directly, so
-`GET /api/network/nodes` also queues an ArtPoll (broadcast from the receive
-task, at most every 5 s, `artnet_receiver_poll_network()`); the node only
-polls while someone has the Overview page open:
-
-```json
-{"listening": true, "polled": true,
- "nodes": [{"ip": "192.168.1.60", "mac": "24:6f:28:aa:bb:01", "short_name": "Stage left",
-            "long_name": "Stage left rack", "firmware": 260, "oem": 11200, "esta": 32752,
-            "style": 0, "bind_index": 1, "dhcp": true, "conflict": false, "replies": 12, "age_ms": 1200,
-            "ports": [{"output": true, "input": false, "protocol": 0, "in": 0, "out": 0,
-                       "in_data": false, "out_data": true}]}]}
-```
-
-The page groups the rows by IP and MAC address and the signal check adds the
-clashes: another device on this node's address, two other devices sharing
-an address, and two inputs (this node's or others') sending the same
-Art-Net universe.
-
-## Signal check
-
-`GET /api/network/sources` (signed in) is the "why is nothing lighting
-up?" data behind the Overview page's Signal check card:
-
-```json
-{"listening": true,
- "interfaces": [{"name": "wifi", "ip": "192.168.1.47", "netmask": "255.255.255.0", "rssi": -58, "ssid": "Venue", "channel": 6}],
- "ports": [{"port": 1, "output": true, "mode": 1, "protocol_mode": 4, "merge_mode": 0,
-            "artnet": 0, "artnet_backup": -1, "sacn": 1, "live_sources": 1, "contributing": 1, "rules": false,
-            "local_inputs": [], "local_only": false, "input": false}],
- "sources": [{"protocol": "sacn", "ip": "192.168.1.31", "name": "Desk", "universe": 1,
-              "priority": 100, "pap": false, "preview": false, "slots": 512, "sequenced": true,
-              "packets": 5120, "lost": 3, "lost_recent": 0, "late": 0, "rate": 44.0,
-              "max_gap_ms": 31, "age_ms": 12, "ports": [1], "filtered": []}],
- "advertised": [{"ip": "192.168.1.31", "name": "Desk", "universes": [1, 2], "count": 2, "age_ms": 4100}]}
-```
-
-`source_monitor` keeps one row per protocol, sender (sACN: CID) and
-universe, whether a port uses it or not. Art-Net arrives by broadcast, so
-the node hears every universe; sACN multicast arrives only for the
-universes the node joins, so `sacn_receiver` also joins the universe
-discovery group (239.255.250.214) and `advertised` lists what consoles say
-they send. `lost` counts missing sequence numbers, `lost_recent` and
-`max_gap_ms` cover the last 10-20 s, a 2 s pause restarts the sequence check,
-and rows are dropped after a minute of silence. `ports` / `filtered`
-follow the routing rules: `filtered` is a port on that universe whose
-protocol setting drops this protocol. The hints themselves are worked out in
-the browser (`sourceHints()` in `main.js`).
-
-## Input ports: Send to
-
-An input port (DMX in, sent to the network) has `send_to` in its settings:
-
-```json
-"port2": {"mode": 2, "send_to": "list", "send_list": ["10.0.0.20", "10.0.0.21"]}
-```
-
-- `"all"` (default): Art-Net broadcast and sACN multicast, as before.
-- `"nodes"`: Art-Net unicast to every node whose ArtPollReply has an output
-  on the port's universe (`srcmon_output_nodes()`, looked up once a second;
-  the main loop keeps polling while a port uses this). Broadcast while no
-  node is known. sACN stays multicast.
-- `"list"`: Art-Net and sACN unicast to up to 4 addresses
-  (`CONFIG_SEND_LIST_MAX`). Not multicast, not 0.0.0.0 or 255.255.255.255,
-  and at least one.
-- `"none"`: nothing goes on the network. The levels still reach this unit's
-  outputs. The default on `relay8-pico`, so a relay unit doesn't re-send
-  the desk.
-
-Wi-Fi access points hold broadcast and multicast frames until the next
-DTIM beacon and never resend a lost one, so on Wi-Fi unicast is the
-reliable choice. Changing the destination ends a running sACN stream first
-(stream-terminated packets to the old destinations).
 
 ## Outputs (relays and other output drivers)
 
@@ -420,7 +264,7 @@ hides it until the next restart. A factory reset deletes `config.bak` and
 All settings changes go through `config_lock()` (recursive). Saves are
 numbered under the lock and written in order under a separate mutex, so a
 slower writer can't overwrite a newer file with older settings. Slow work
-(PBKDF2, restarting ports, writing scenes) runs outside the lock, and
+(PBKDF2, restarting ports) runs outside the lock, and
 `app_apply_config()` works from `config_snapshot()`.
 
 ## Firmware upload check
@@ -486,7 +330,7 @@ before changing it. Boards without PSRAM don't use any of this.
 
 Don't build a large response with cJSON: it costs about 40 bytes of internal
 RAM per number, PSRAM or not. 512 levels took 22 KB, so a levels poll during
-a flood could use all of it. The levels, tester channel and log responses use
+a flood could use all of it. The outputs and log responses use
 `web_stream.h`, which needs one 1 KB buffer.
 
 ## Task watchdog
@@ -520,8 +364,8 @@ copies each finished level frame (`rx_frame` in `service.h`, marked
 WIFIDMX), and the input task forwards any new copy (`dmx_read_received()`)
 whatever `dmx_receive()` reported, so a frame is never a mix of two and
 never lost that way. An input task more than a frame late uses the newest
-frame and counts the ones it never saw as `dropped_late` ("Frames skipped
-for a newer one" in the tester).
+frame and counts the ones it never saw as `dropped_late` (in the port
+statistics).
 
 Two more changes to esp_dmx's receive side, both marked WIFIDMX in
 `hal/uart.c`: upstream took every short packet's length as the size to
@@ -588,24 +432,6 @@ In `dmx_handler`:
   512 (`dmx_start_address_fits()` in esp_dmx's `device.c`), the same rule
   the boot check uses to reset one.
 
-`rdm_bridge` (RDM over Art-Net) queues requests in a ring buffer of slim
-messages: 8 KiB in PSRAM where there is PSRAM, else 2 KiB of internal RAM,
-which holds about 30 typical requests. A request that waited more than 3 s
-is dropped (the console has given up), and a GET whose reply was lost or
-garbled is sent again, up to 3 tries, except QUEUED_MESSAGE and
-STATUS_MESSAGE (the fixture hands those over only once). SETs are never
-repeated. `rdm_retries`, `rdm_expired` and `rdm_queue_full` count them.
-`POST /api/rdm/discover` starts discovery on every RDM port and answers
-202 at once (`{"started":[1]}`); the web UI follows `rdm_discovering` in
-`/api/ports/status` and then reads the device list.
-
-`tools/artnet_rdm_test.py` tests RDM over Art-Net against a running node:
-it reads the device list with ArtTodRequest, then sends each device RDM
-requests in ArtRdm and checks the answers, including a burst sent all at
-once. `--ghostlight` adds the checks for a Ghostlight port in RDM
-responder mode, `--write` changes the label, address and identify and puts
-each back. Standard library only; it needs UDP port 6454 on your computer.
-
 ## W5500 Ethernet
 
 - **Reset pulse:** where the board wires the W5500's RSTn
@@ -670,21 +496,6 @@ The details are in `components/serial_setup/include/serial_setup.h`. You can
 try it from any serial monitor at 115200 baud. Everything else on the port is
 the normal log, which keeps working.
 
-## DMX tester mode
-
-With `CONFIG_NODE_TESTER` built in, the web UI (Tools, or `POST
-/api/tester/mode`) switches the node into a DMX tester. The choice is stored in
-the settings, so it survives restarts, and switching restarts the node. In
-tester mode `main.c` does not start the Art-Net and sACN receivers and
-transmitters, power-on scenes or the RDM bridge: the network is up only for
-the web UI. Each port gets one job (`config_t.tester.ports[]`): off, send,
-receive or RDM controller, with its own output timing.
-`config_tester_port_settings()` turns that into the port settings the DMX
-handler runs with. `dmx_tester` holds the levels sent ports output and the
-statistics of receive ports (frame intervals and jitter, histogram, signal
-losses, per-channel min / max / change counts and the "changing now" mask);
-it allocates its buffers only in tester mode. The API is in `web_tester.c`.
-
 ## Adding a board
 
 1. Copy a pin header in `components/board/include/boards/` (for example
@@ -746,16 +557,16 @@ and the core logic:
 |---|---|
 | `test_artnet.c` | Art-Net parsing: ArtDmx, ArtPoll/ArtPollReply, ArtAddress, ArtSync, ArtTod*, ArtRdm, ArtIpProg, other nodes' replies and IP clashes, sending ArtPoll, bad lengths and IDs |
 | `test_sacn.c` | E1.31 parsing: data, per-address priority, sync, universe discovery, priorities, preview / stream-terminated, bad headers |
-| `test_merge.c` | merge engine: HTP, LTP, last source, backup, disable, priorities, timeouts, failsafe, sync, another port's DMX input, AcCancelMerge |
-| `test_config.c` | `config_to_json` / `config_from_json` round trip, loading the file, `config_sanitize`, channel rules, DMX from another port, "Send to" lists, the largest settings file, the previous copy (`config.bak`): damaged files, a power cut between the two renames, the start-up notice |
-| `test_rules.c` | channel rules: patch, limit and park, their order, bad rules, per-port copies |
-| `test_srcmon.c` | the signal check's sender table: sequence loss and wrap-around, rate, gaps, ageing, discovery lists, the other-node table and the nodes that output a universe |
+| `test_merge.c` | merge engine: HTP, LTP, last source, backup, disable, priorities, timeouts, failsafe, sync, wired against network on the output universe, AcCancelMerge |
+| `test_config.c` | `config_to_json` / `config_from_json` round trip, loading the file, `config_sanitize`, refused port modes, the output universe, migrating old (Ghostlight, Stage 1) files, the largest settings file, the previous copy (`config.bak`): damaged files, a power cut between the two renames, the start-up notice |
+| `test_outputs.c` | output engine: thresholds, hysteresis, minimum time, surge delay, loss actions, tests, all off, patch |
+| `test_boards.c`, `test_boards_relay8.c` | pins used once per board header, the pin registry, receive-only port modes |
+| `test_relay8.c` | the settings code built as relay8-pico (1 port, 8 relays): defaults, refused modes, `outputs` JSON, a Stage 1 file |
 | `test_dns.c` | captive portal DNS answers: A / other types / off, EDNS, malformed queries |
 | `test_webstream.c` | the chunked JSON writer for large responses: the same text as cJSON, chunk edges, a failed send |
 | `test_dmx_rx.c` | esp_dmx's receive interrupt and `dmx_receive()`: short, cut, growing and mixed-length frames, stray breaks, other start codes, RDM between frames; each with both orders of break and framing error, and a task that wakes late |
 | `test_dmx_rdm.c` | the whole esp_dmx driver: RDM responder against any request, controller matching, waits and gaps, break / MAB, lock release, install and delete |
-| `test_dmx_handler.c` | `dmx_handler.c` with a fake driver: RDM discovery with lost replies and pulled cables, the list limit, the raw relay, ACK_TIMER, setting addresses (ACK_TIMER, broadcast), stopping a slow task, saving, the install core, the output task's stop output and delta output |
-| `test_rdm_bridge.c` | the RDM over Art-Net queue: bursts, a full queue, old requests, GET retries and what is never retried |
+| `test_dmx_handler.c` | `dmx_handler.c` with a fake driver: frames and loss, responder replies, identify and start address, stopping a slow task, saving, the install core, a failed or busy driver, refusing the sending modes |
 | `test_eth_watch.c` | when a deaf W5500 is set up again: traffic, no link, the back-off, recovery, clock wrap |
 | `test_fwtag.c` | finding the board marker in a firmware upload: in one piece, split across every chunk boundary, false starts, bad IDs, a Ghostlight image |
 

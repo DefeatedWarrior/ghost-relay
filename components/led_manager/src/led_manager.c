@@ -30,8 +30,29 @@ static bool has_restore_state = false;
 // Rate limiting for pulse
 static int64_t last_pulse_time = 0;
 
+/* 0..10000: brightness percent squared (perceived brightness is about
+ * the square root of the PWM duty) */
+static volatile uint16_t s_scale = 10000;
+
+void led_manager_set_brightness(uint8_t percent) {
+    if (percent > 100) percent = 100;
+    s_scale = (uint16_t)(percent * percent);
+}
+
+static uint8_t scaled(uint8_t v, uint16_t k) {
+    if (v == 0 || k == 0) return 0;
+    uint32_t x = ((uint32_t)v * k + 5000) / 10000;
+    return x ? (uint8_t)x : 1;
+}
+
+static bool s_full_now;   /* the drawn state ignores the brightness setting */
+
 static void ws2812_set_color(rgb_color_t color) {
     if (led_strip) {
+        uint16_t k = s_full_now ? 10000 : s_scale;
+        color.r = scaled(color.r, k);
+        color.g = scaled(color.g, k);
+        color.b = scaled(color.b, k);
         led_strip_set_pixel(led_strip, 0, color.r, color.g, color.b);
         led_strip_refresh(led_strip);
     }
@@ -101,6 +122,7 @@ static void led_task(void *pvParameters) {
         }
 
         // 3. Render LED based on behavior
+        s_full_now = current_state.full;
         switch (current_state.behavior) {
             case LED_BEHAVIOR_STATIC:
                 ws2812_set_color(current_state.color);
@@ -221,6 +243,26 @@ esp_err_t led_manager_set_state(led_state_t state) {
     // Non-blocking send from ISR context is safer if we ever call from ISR
     xQueueSend(led_queue, &event, 0);
     return ESP_OK;
+}
+
+static esp_err_t send_custom(rgb_color_t color, led_behavior_t behavior, uint32_t duration_ms,
+                             uint8_t priority, bool full) {
+    if (!led_queue) return ESP_ERR_INVALID_STATE;
+    led_event_t event = {
+        .state = LED_STATE_MAX, // Custom
+        .color = color,
+        .behavior = behavior,
+        .duration_ms = duration_ms,
+        .priority = priority,
+        .full = full,
+    };
+    xQueueSend(led_queue, &event, 0);
+    return ESP_OK;
+}
+
+esp_err_t led_manager_set_custom_full(rgb_color_t color, led_behavior_t behavior,
+                                      uint32_t duration_ms, uint8_t priority) {
+    return send_custom(color, behavior, duration_ms, priority, true);
 }
 
 esp_err_t led_manager_set_custom(rgb_color_t color, led_behavior_t behavior, uint32_t duration_ms, uint8_t priority) {

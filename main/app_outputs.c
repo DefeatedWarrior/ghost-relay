@@ -1,5 +1,5 @@
 /*
- * The output task: output universes (merge engine) -> patch -> output engine
+ * The output task: the output universe (merge engine) -> patch -> output engine
  * -> output drivers. docs/DESIGN.md, "Modular inputs and outputs".
  *
  * Runs on the DMX core at priority 10, watched by the task watchdog. It
@@ -28,9 +28,9 @@ static const char *TAG = "outputs";
 #define OUTPUT_TASK_STACK   4096
 
 static output_engine_t s_eng;
-static output_patch_entry_t s_patch[OUTPUT_MAX];
-static uint8_t s_data[OUTPUT_UNIVERSES_MAX];        /* output_data_t per universe */
-static uint8_t s_levels[OUTPUT_UNIVERSES_MAX][512];
+static uint16_t s_patch[OUTPUT_MAX];      /* address per channel, 0 = not patched */
+static uint8_t s_data;                    /* output_data_t of the output universe */
+static uint8_t s_levels[512];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
 static uint16_t s_footprint;
@@ -47,34 +47,25 @@ void app_outputs_kick(void)
     if (t) xTaskNotifyGive(t);
 }
 
-/* Read every output universe a channel follows, then step the engine */
+/* Read the output universe, then step the engine */
 static void step(bool force_write)
 {
-    uint8_t used = 0;
-    for (int i = 0; i < s_eng.cfg.count; i++) {
-        if (s_patch[i].universe) used |= (uint8_t)(1u << (s_patch[i].universe - 1));
-    }
-    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
-        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
-        if (!(used & (1u << k)) || !g_app.out_route[k].enabled ||
-            merge_engine_get_output(slot, s_levels[k]) != ESP_OK) {
-            s_data[k] = OUTPUT_DATA_NONE;
-            continue;
-        }
-        s_data[k] = merge_engine_is_output_active(slot) ? OUTPUT_DATA_LIVE
-                  : merge_engine_in_failsafe(slot)     ? OUTPUT_DATA_LOST
-                                                       : OUTPUT_DATA_NONE;
+    if (!g_app.out.enabled || merge_engine_get_output(MERGE_SLOT_OUT, s_levels) != ESP_OK) {
+        s_data = OUTPUT_DATA_NONE;
+    } else {
+        s_data = merge_engine_is_output_active(MERGE_SLOT_OUT) ? OUTPUT_DATA_LIVE
+               : merge_engine_in_failsafe(MERGE_SLOT_OUT)     ? OUTPUT_DATA_LOST
+                                                              : OUTPUT_DATA_NONE;
     }
 
     output_input_t in[OUTPUT_MAX];
     memset(in, 0, sizeof(in));
     for (int i = 0; i < s_eng.cfg.count; i++) {
-        const output_patch_entry_t *e = &s_patch[i];
-        if (!e->universe) continue;
-        int k = e->universe - 1;
-        in[i].data = s_data[k];
-        in[i].level = s_levels[k][e->address - 1];
-        in[i].fine = e->address < 512 ? s_levels[k][e->address] : 0;
+        uint16_t a = s_patch[i];
+        if (!a) continue;
+        in[i].data = s_data;
+        in[i].level = s_levels[a - 1];
+        in[i].fine = a < 512 ? s_levels[a] : 0;
     }
 
     uint16_t values[OUTPUT_MAX];
@@ -150,7 +141,7 @@ void app_outputs_start(void)
         s_task = NULL;
         return;
     }
-    ESP_LOGI(TAG, "%u outputs follow the output universes", cfg.count);
+    ESP_LOGI(TAG, "%u outputs follow the output universe", cfg.count);
 }
 
 void app_outputs_all_off(bool on)
@@ -176,12 +167,7 @@ esp_err_t app_outputs_test(uint8_t ch, int32_t value)
 
 uint8_t app_outputs_data(void)
 {
-    uint8_t best = OUTPUT_DATA_NONE;
-    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
-        if (s_data[k] == OUTPUT_DATA_LIVE) return OUTPUT_DATA_LIVE;
-        if (s_data[k] == OUTPUT_DATA_LOST) best = OUTPUT_DATA_LOST;
-    }
-    return best;
+    return s_data;
 }
 
 void app_outputs_hold(bool hold)
@@ -225,14 +211,7 @@ cJSON *app_outputs_status_json(void)
     cJSON_AddNumberToObject(o, "count", outputs_count());
     cJSON_AddNumberToObject(o, "footprint", s_footprint);
     cJSON_AddBoolToObject(o, "update_hold", s_hold);
-    cJSON *us = cJSON_AddArrayToObject(o, "universes");
-    for (int k = 0; us && k < OUTPUT_UNIVERSES_MAX; k++) {
-        cJSON *u = cJSON_CreateObject();
-        if (!u) break;
-        cJSON_AddBoolToObject(u, "enabled", g_app.out_route[k].enabled);
-        cJSON_AddStringToObject(u, "data", data_name(s_data[k]));
-        cJSON_AddItemToArray(us, u);
-    }
+    cJSON_AddStringToObject(o, "data", data_name(s_data));
     if (!s_lock) return o;
     static const char *const whys[] = {"no data", "data", "loss", "test", "all off"};
     cJSON *chs = cJSON_AddArrayToObject(o, "channels");
@@ -256,11 +235,8 @@ cJSON *app_outputs_status_json(void)
         cJSON_AddStringToObject(x, "why", st.why <= OUTPUT_WHY_ALL_OFF ? whys[st.why] : "?");
         cJSON_AddNumberToObject(x, "test", st.test);
         cJSON_AddNumberToObject(x, "test_left_ms", st.test_left_ms);
-        cJSON_AddNumberToObject(x, "universe", s_patch[i].universe);
-        cJSON_AddNumberToObject(x, "address", s_patch[i].address);
-        if (s_patch[i].universe) {
-            cJSON_AddNumberToObject(x, "level", s_levels[s_patch[i].universe - 1][s_patch[i].address - 1]);
-        }
+        cJSON_AddNumberToObject(x, "address", s_patch[i]);
+        if (s_patch[i]) cJSON_AddNumberToObject(x, "level", s_levels[s_patch[i] - 1]);
         cJSON_AddItemToArray(chs, x);
     }
     xSemaphoreGive(s_lock);

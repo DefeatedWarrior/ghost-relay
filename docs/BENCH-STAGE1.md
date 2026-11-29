@@ -1,7 +1,8 @@
 # Stage 1 bench checklist: `relay8-pico`
 
-Nothing in Stage 1 has run on hardware yet. Everything below was compiled
-and, where it is plain C, host-tested. These checks are what's left. Do them
+Nothing in Stage 1 or the strip-down has run on hardware yet (Stage 1 was
+flashed once; the strip-down followed). Everything below was compiled and,
+where it is plain C, host-tested. These checks are what's left. Do them
 in order: the early ones protect the board and the loads.
 
 **Kit:** ESP32-PICO-KIT V4.1 on the relay unit, the 8-relay board (active
@@ -22,7 +23,7 @@ tools/build.sh relay8-pico flash monitor
 
 | # | Do | Expect |
 |---|---|---|
-| 1.1 | Power up with nothing on DMX | No relay clicks at any point, including the moment of power-up and the flash's own reset. The log shows `8 outputs follow the output universes`. |
+| 1.1 | Power up with nothing on DMX | No relay clicks at any point, including the moment of power-up and the flash's own reset. The log shows `8 outputs follow the output universe`. |
 | 1.2 | Watch the LED from power-up | Light blue (starting), then blue breathing once the network is up (no data). Purple slow blink instead if the first-run setup is not done yet. |
 | 1.3 | Read the log | No `pin` errors (no clash on 9, 10, 5, 18, 23, 19, 22, 21, 33, 0). Port 1 starts as `RDM responder`. |
 | 1.4 | Measure GPIO12 at power-up | Low (it is left unused, the flash needs it low). |
@@ -40,16 +41,18 @@ tools/build.sh relay8-pico flash monitor
 | 2.7 | sACN universe 1 | Same as Art-Net. |
 | 2.8 | Pull the DMX cable while relays are on | Within a few seconds (wired loss 1 s, then the merge engine's failsafe) every relay goes off (loss "off") and the LED blinks amber (signal lost). Note the time it takes. |
 | 2.9 | Set output 1's loss to "stay", repeat 2.8 | Relay 1 stays as it was. |
-| 2.10 | Output universe 1, follows "wired first", Art-Net and wired both sending | Wired wins. Pull the cable: Art-Net takes over. |
+| 2.10 | Switching settings, "Wired against network": wired first; Art-Net and wired both sending | Wired wins. Pull the cable: Art-Net takes over. |
+| 2.12 | Two Art-Net programs on the same laptop, same universe: one holds channel 1 at 255, the other at 0 | Relay 1 stays on, steady (HTP). Stop the first program: off after the source timeout (3 s). |
+| 2.11 | Art-Net on universe 5 (not the one set) | Relays don't follow; the log says `not routed` at most every 5 s. |
 
 ## 3. Never transmits on the DMX line
 
 | # | Do | Expect |
 |---|---|---|
 | 3.1 | Scope or DMX analyser on the line, no RDM controller connected | The unit sends nothing, ever. |
-| 3.2 | Ports page | Mode list shows only Disabled, DMX input, RDM responder. Send to: "Nobody" by default. |
-| 3.3 | Tools page, try a test pattern or the cable test on port 1 | Refused ("needs a running output port" / "can only receive"). |
-| 3.4 | `POST /api/config` with `port1.mode = 1` (output), then `port1.mode = 3` (RDM controller) | Saved as DMX input, then as RDM responder (remapped). Nothing sent on the line. |
+| 3.2 | DMX port section of the page | Mode list shows only Off, DMX input, RDM responder. No send-to, tools or tester anywhere. |
+| 3.3 | `POST /api/config` with `port1.mode = 1` (output), then `port1.mode = 3` (RDM controller) | Both refused (400, "This DMX port can be off, a DMX input or an RDM responder"). Nothing sent on the line. |
+| 3.4 | Art-Net controller (DMX Workshop or similar) | ArtPollReply shows one output port, the output universe. The unit sends no ArtDmx and no sACN. |
 
 ## 4. RDM
 
@@ -58,19 +61,22 @@ tools/build.sh relay8-pico flash monitor
 | 4.1 | RDM discovery from the controller | One device, "Ghost Relay 0.1.x" software label, category power control, personality "8 relays", footprint 8, start address 1. |
 | 4.2 | Set the DMX start address to 20 from the controller | Within about 1 s the web page shows start 20 and relays follow channels 20 to 27. The setting survives a restart. |
 | 4.3 | Set the start address to 510 | Refused (8 channels don't fit): the address goes back to 20. |
-| 4.4 | Web page: switch the patch to "Set for each output", then try 4.2 again | Refused and put back; the custom patch is unchanged. |
+| 4.4 | Switching settings: patch "Own address per relay", then try 4.2 again | Refused and put back; the custom patch is unchanged. |
 | 4.5 | RDM identify on | The LED blinks white fast. No relay changes. |
 
 ## 5. Web page
 
 | # | Do | Expect |
 |---|---|---|
-| 5.1 | Open the Outputs page | 8 tiles with state, source ("following data · U1 @ 1 = 255") and On / Off buttons. |
-| 5.2 | Click On for output 3 with no data | Relay 3 on for 30 s ("web test 30 s"), then back to what the data says. Release ends it early. |
-| 5.3 | "All off for 30 s" while the console holds relays on | Every relay off at once (not held by the 100 ms hold time). Back after 30 s, or at once with "Release all off". |
-| 5.4 | Change output 5's on / off levels and save while relays 1 to 4 are on | Relays 1 to 4 don't flicker. |
-| 5.5 | Switch-on spacing 500 ms, then bring channels 1 to 8 up together | Relays come on one after another, 0.5 s apart, 1 first. |
-| 5.6 | Sign out, then `POST /api/outputs/test` with curl | 401: tests need the sign-in. |
+| 5.1 | Open the page | One page: DMX address (Art-Net, sACN, start address, follows, protocol) at the top, then the 8 relays (name, address, level, state, On / Off), the DMX port, network and system. "Switching settings" is folded away. |
+| 5.2 | Set the start address to 10 and save | The relays table shows addresses 10 to 17 and the relays follow those channels. Still there after a restart. |
+| 5.3 | Click On for relay 3 with no data | Relay 3 on for 30 s ("test 29 s" counting down), then back to what the data says. Release ends it early. |
+| 5.4 | "All off (30 s)" while the console holds relays on | Every relay off at once (not held by the 100 ms hold time). Back after 30 s, or at once with "Release all off". |
+| 5.5 | Change relay 5's on / off levels and save while relays 1 to 4 are on | Relays 1 to 4 don't flicker. |
+| 5.6 | Switch-on delay 500 ms, then bring channels 1 to 8 up together | Relays come on one after another, 0.5 s apart, 1 first. |
+| 5.7 | Sign out, then `POST /api/outputs/test` with curl | 401: tests need the sign-in. |
+| 5.8 | System → Unit, LED brightness slider to 10 %, then 0 %, then 100 % | The LED dims at once, goes off at 0 %, full at 100 %. Survives a restart (the boot colour is already dimmed). At 0 % and 10 %, Identify still blinks white at full brightness. |
+| 5.9 | First start after updating from Stage 1 | Address, names and switching settings kept (the settings file is moved to version 3 and saved once: the log says `Config upgraded/repaired, saving`). |
 
 ## 6. Power, crashes, updates
 
@@ -78,7 +84,7 @@ tools/build.sh relay8-pico flash monitor
 |---|---|---|
 | 6.1 | Relays on, pull the power and plug it back | Relays off through the restart until data arrives again. |
 | 6.2 | Relays on, `POST /api/system/restart` | Relays drop before the restart (shutdown handler), no chatter. |
-| 6.3 | Relays on, firmware update from the System page | Every relay goes off as the upload starts (the page shows "firmware update running"). After the restart they follow the data again. Cancel an upload halfway: they follow the data again without a restart. |
+| 6.3 | Relays on, firmware update from the System section with `ghost-relay-relay8-pico-ota.bin` | Every relay goes off as the upload starts (the page shows "firmware update running"). After the restart they follow the data again. Cancel an upload halfway: they follow the data again without a restart. |
 | 6.4 | Relays on, force a crash (a debug build with a `abort()` on a web route, or a watchdog) | Relays off at the panic (IRAM panic hook), before the restart. |
 | 6.5 | Power up for 1 s and off, 2 times | LED blinks orange fast on the 2nd power-up for the first 3 s. |
 | 6.6 | 5 quick power-ups in a row (each under 3 s) | Settings back to factory (node name, Wi-Fi, password), relays off throughout. |

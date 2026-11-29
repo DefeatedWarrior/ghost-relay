@@ -79,19 +79,25 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   uses GPIO 6, 7, 8, 11, 16, 17. GPIO 9 and 10 (relays 1 and 2) are free but
   are UART1's IO_MUX pins. GPIO5 (relay 3) is a strap. GPIO12 must be low at
   boot. GPIO33 (status LED) is also the 32 kHz crystal pin.
-- `relay8-pico`'s DMX in and out are wired in parallel (passive thru): that
-  port must never send DMX frames. `BOARD_DMX_MODES` allows only disabled,
-  DMX input and RDM responder; `config_sanitize()`, the DMX driver
-  (`dmx_handler_configure_port`) and the DMX tools all refuse the rest.
-  Keep all three checks.
+- Ghost Relay never sends DMX (Will's strip-down, `docs/DESIGN.md`), and
+  `relay8-pico`'s DMX in and out are wired in parallel (passive thru).
+  Every board's port modes are masked to `BOARD_MODES_RECEIVE` (disabled,
+  DMX input, RDM responder); `config_sanitize()`, `config_update_problem()`
+  and the DMX driver (`dmx_handler_configure_port`) all refuse the rest.
+  Keep all three checks. `dmx_handler.c` is receive-only; the vendored
+  `esp_dmx` still has send code, never called.
+- One output universe: merge slot `MERGE_SLOT_OUT` (slots exist only once
+  `merge_engine_config()` made them) and one Art-Net port
+  (`ARTNET_NODE_PORTS` 1). Settings files below `version` 3 are migrated
+  and saved again on load.
 - Outputs are off before their pins become outputs, on restart, on a panic
   (`--wrap=esp_panic_handler`, IRAM only) and during a firmware update. Any
   new output driver must keep that (`safe`, `panic_safe`).
 - `main/` (output task, LED, power-cycle reset, RDM address sync) is not
   built by the host tests: those need the bench (`docs/BENCH-STAGE1.md`).
-- The host test suite is written for a 2-port board (`tests/host/stubs/sdkconfig.h`).
-  Run as 1 port, `test_artnet`, `test_config` and `test_merge` fail only
-  where the tests use port 2.
+- The host tests build as the 2-port `esp32-devkitc`
+  (`tests/host/stubs/sdkconfig.h`); `test_relay8` and `test_boards_relay8`
+  build the 1-port relay8-pico (`tests/host/stubs_relay8/`).
 - RDM UID manufacturer ID `0x7ff0` and Art-Net `EstaMan` `0x7FF0` are ESTA's
   prototype range; a product needs Will's own ESTA ID.
 - The USB setup protocol keeps Ghostlight's `#GL` prefix so a browser flasher

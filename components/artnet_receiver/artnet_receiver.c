@@ -315,7 +315,8 @@ static void handle_dmx(const uint8_t *b, int len, const struct sockaddr_in *from
 
     artnet_dmx_callback_t cb = s_an.dmx_cb;
     if (cb) {
-        cb(port_address, &b[18], length, b[12], from->sin_addr.s_addr, s_an.dmx_ctx);
+        uint32_t sender = ((uint32_t)ntohs(from->sin_port) << 8) | b[13];   /* port, Physical */
+        cb(port_address, &b[18], length, b[12], from->sin_addr.s_addr, sender, s_an.dmx_ctx);
     }
 }
 

@@ -108,6 +108,24 @@ esp_err_t led_manager_pulse(void);
  * @return esp_err_t ESP_OK on success
  */
 esp_err_t led_manager_clear(void);
+
+/**
+ * @brief Status LED brightness, 0 (off) to 100 % (the colours as given)
+ *
+ * Scaled on a square curve, so 50 % looks about half as bright; a colour
+ * that is on never rounds down to black above 0 %. Takes effect within
+ * 10 ms (the LED task redraws continuously).
+ */
+void led_manager_set_brightness(uint8_t percent);
+
+/**
+ * @brief As led_manager_set_custom(), at full brightness whatever the
+ * brightness setting (identify: someone has to find the unit)
+ */
+esp_err_t led_manager_set_custom_full(rgb_color_t color,
+                                      led_behavior_t behavior,
+                                      uint32_t duration_ms,
+                                      uint8_t priority);
 #ifdef __cplusplus
 }
 #endif

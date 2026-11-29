@@ -21,11 +21,13 @@ static struct {
     uint16_t length;
     uint8_t sequence;
     uint32_t source_ip;
+    uint32_t sender;
 } dmx;
 
 static void on_dmx(uint16_t universe, const uint8_t *data, uint16_t length,
-                   uint8_t sequence, uint32_t source_ip, void *user_data)
+                   uint8_t sequence, uint32_t source_ip, uint32_t sender, void *user_data)
 {
+    dmx.sender = sender;
     (void)user_data;
     dmx.calls++;
     dmx.universe = universe;
@@ -118,9 +120,6 @@ static void reset(void)
     node.firmware_version = 0x0102;
     node.ports[0].enabled = true;
     node.ports[0].port_address = 0x0001;
-    node.ports[1].enabled = true;
-    node.ports[1].is_input = true;
-    node.ports[1].port_address = 0x0123;
 
     artnet_receiver_init();
     artnet_receiver_set_callback(on_dmx, NULL);
@@ -159,9 +158,25 @@ static void test_artdmx_valid(void)
     CHECK_EQ(dmx.length, 512);
     CHECK_EQ(dmx.sequence, 17);
     CHECK_EQ(dmx.source_ip, IP(2, 0, 0, 99));
+    CHECK_EQ(dmx.sender, 6454u << 8);           /* UDP port 6454, Physical 0 */
     CHECK_MEM(dmx.data, levels, 512);
     CHECK_EQ(s_an.stats.dmx_packets, 1);
     CHECK_EQ(s_an.stats.invalid_packets, 0);
+}
+
+/* Programs on one computer: the UDP port and Physical byte tell them apart */
+static void test_artdmx_sender(void)
+{
+    uint8_t b[64], d[2] = {1, 2};
+    int n = pk_artdmx(b, 0, 0x0001, d, 2);
+    b[13] = 3;                                  /* Physical */
+    uint8_t *copy = host_rx_buffer(b, (size_t)n, ARTNET_RX_BUF_SIZE);
+    struct sockaddr_in from = { .sin_family = AF_INET, .sin_port = htons(51234) };
+    from.sin_addr.s_addr = IP(2, 0, 0, 99);
+    process_packet(copy, n, &from);
+    host_rx_free(copy, ARTNET_RX_BUF_SIZE);
+    CHECK_EQ(dmx.calls, 1);
+    CHECK_EQ(dmx.sender, (51234u << 8) | 3);
 }
 
 static void test_artdmx_port_address(void)
@@ -285,7 +300,7 @@ static void test_artpoll_replies_per_port(void)
     int n = pk_artpoll(b, 0, 0, 0, 0);
     feed(b, n);
     CHECK_EQ(s_an.stats.poll_packets, 1);
-    CHECK_EQ(host_sent_count, 2);   /* one ArtPollReply per enabled port */
+    CHECK_EQ(host_sent_count, 1);   /* one ArtPollReply per enabled port */
 
     const host_sent_t *r = &host_sent[0];
     CHECK_EQ(r->len, ARTNET_REPLY_LEN);
@@ -303,13 +318,6 @@ static void test_artpoll_replies_per_port(void)
     CHECK_EQ(r->data[190], 0x01);   /* SwOut */
     CHECK_EQ(r->data[211], 1);      /* BindIndex */
     CHECK_MEM(&r->data[201], node.mac, 6);
-
-    r = &host_sent[1];
-    CHECK_EQ(r->data[18], 0x01);    /* NetSwitch */
-    CHECK_EQ(r->data[19], 0x02);    /* SubSwitch */
-    CHECK_EQ(r->data[174], 0x40);   /* input */
-    CHECK_EQ(r->data[186], 0x03);   /* SwIn */
-    CHECK_EQ(r->data[211], 2);
 }
 
 static void test_artpoll_output_style_and_failsafe(void)
@@ -317,23 +325,26 @@ static void test_artpoll_output_style_and_failsafe(void)
     node.failsafe = ARTNET_FAILSAFE_ZERO;           /* the node's */
     node.ports[0].delta = true;
     node.ports[0].failsafe = ARTNET_FAILSAFE_SCENE; /* port 1 has its own */
-    node.ports[1].failsafe = ARTNET_FAILSAFE_ZERO;
     uint8_t b[64];
     feed(b, pk_artpoll(b, 0, 0, 0, 0));
-    CHECK_EQ(host_sent_count, 2);
+    CHECK_EQ(host_sent_count, 1);
     CHECK_EQ(host_sent[0].data[213] & 0x40, 0);     /* GoodOutputB: delta */
-    CHECK_EQ(host_sent[1].data[213] & 0x40, 0x40);  /* continuous */
     CHECK_EQ(host_sent[0].data[217] >> 6, ARTNET_FAILSAFE_SCENE);   /* Status3 */
-    CHECK_EQ(host_sent[1].data[217] >> 6, ARTNET_FAILSAFE_ZERO);
+    node.ports[0].delta = false;
+    node.ports[0].failsafe = ARTNET_FAILSAFE_ZERO;
+    host_sent_count = 0;
+    feed(b, pk_artpoll(b, 0, 0, 0, 0));
+    CHECK_EQ(host_sent[0].data[213] & 0x40, 0x40);  /* continuous */
+    CHECK_EQ(host_sent[0].data[217] >> 6, ARTNET_FAILSAFE_ZERO);
 }
 
 static void test_artpoll_targeted(void)
 {
     uint8_t b[64];
-    int n = pk_artpoll(b, 0, 1, 0x0200, 0x0100);   /* only 0x100..0x200 */
+    int n = pk_artpoll(b, 0, 1, 0x0010, 0x0000);   /* only 0x000..0x010 */
     feed(b, n);
     CHECK_EQ(host_sent_count, 1);
-    CHECK_EQ(host_sent[0].data[211], 2);
+    CHECK_EQ(host_sent[0].data[211], 1);
 
     host_sent_count = 0;
     n = pk_artpoll(b, 0, 1, 0x7FFF, 0x0500);
@@ -342,12 +353,12 @@ static void test_artpoll_targeted(void)
 
     host_sent_count = 0;
     feed(b, 17);                    /* targeted bit but no range: normal poll */
-    CHECK_EQ(host_sent_count, 2);
+    CHECK_EQ(host_sent_count, 1);
 }
 
 static void test_artpoll_no_ports_still_announces(void)
 {
-    node.ports[0].enabled = node.ports[1].enabled = false;
+    node.ports[0].enabled = false;
     uint8_t b[64];
     feed(b, pk_artpoll(b, 0, 0, 0, 0));
     CHECK_EQ(host_sent_count, 1);
@@ -357,7 +368,7 @@ static void test_artpoll_other_subnet_unicast(void)
 {
     uint8_t b[64];
     feed_from(b, pk_artpoll(b, 0, 0, 0, 0), IP(10, 0, 0, 7));
-    CHECK_EQ(host_sent_count, 4);   /* broadcast + unicast per port */
+    CHECK_EQ(host_sent_count, 2);   /* broadcast + unicast per port */
     CHECK_EQ(host_sent[1].dest_ip, IP(10, 0, 0, 7));
 }
 
@@ -395,7 +406,7 @@ static void test_poll_reply_long_names_terminated(void)
     memset(node.long_name, 'L', sizeof(node.long_name));
     uint8_t b[64];
     feed(b, pk_artpoll(b, 0, 0, 0, 0));
-    CHECK_EQ(host_sent_count, 2);
+    CHECK_EQ(host_sent_count, 1);
     CHECK_EQ(strnlen((const char *)&host_sent[0].data[26], 18), 17);
     CHECK_EQ(strnlen((const char *)&host_sent[0].data[44], 64), 63);
 }
@@ -406,13 +417,13 @@ static void test_artaddress_program(void)
 {
     uint8_t b[128];
     pk_artaddress_t a = {
-        .net = 0x80 | 0x05, .bind_index = 2, .short_name = "Stage L",
+        .net = 0x80 | 0x05, .bind_index = 1, .short_name = "Stage L",
         .long_name = "Stage left dimmer rack", .swin = 0x7F, .swout = 0x80 | 0x0A,
         .sub = 0x80 | 0x03, .acn_priority = 150, .command = ARTNET_AC_MERGE_LTP0,
     };
     feed(b, pk_artaddress(b, &a));
     CHECK_EQ(addr.calls, 1);
-    CHECK_EQ(addr.cmd.port, 2);
+    CHECK_EQ(addr.cmd.port, 1);
     CHECK_EQ(addr.cmd.net, 5);
     CHECK_EQ(addr.cmd.sub, 3);
     CHECK_EQ(addr.cmd.universe_out, 0x0A);
@@ -422,7 +433,7 @@ static void test_artaddress_program(void)
     CHECK_STR(addr.short_name, "Stage L");
     CHECK_STR(addr.long_name, "Stage left dimmer rack");
     CHECK_EQ(s_an.stats.address_packets, 1);
-    CHECK_EQ(host_sent_count, 2);   /* answered with ArtPollReply */
+    CHECK_EQ(host_sent_count, 1);   /* answered with ArtPollReply */
 }
 
 static void test_artaddress_no_change_and_reset(void)
@@ -486,10 +497,10 @@ static void test_pollreply_acn_priority(void)
     uint8_t r[ARTNET_REPLY_LEN];
     artnet_node_status_t st = node;
     st.sacn_priority = 150;
-    build_reply(r, &st, 1);
+    build_reply(r, &st, 0);
     CHECK_EQ(r[194], 150);
     st.sacn_priority = 0;           /* a legal priority */
-    build_reply(r, &st, 1);
+    build_reply(r, &st, 0);
     CHECK_EQ(r[194], 0);
 }
 
@@ -509,7 +520,7 @@ static void test_artaddress_names_not_terminated(void)
 static void test_artaddress_bad(void)
 {
     uint8_t b[128];
-    pk_artaddress_t a = { .net = 0x81, .bind_index = 3 };   /* this node has 2 ports */
+    pk_artaddress_t a = { .net = 0x81, .bind_index = 2 };   /* this node has 1 port */
     feed(b, pk_artaddress(b, &a));
     CHECK_EQ(addr.calls, 0);
     a.bind_index = 1;
@@ -648,8 +659,6 @@ static int peer_reply(uint8_t *b, const uint8_t ip[4], const uint8_t mac[6], int
     snprintf(other.long_name, sizeof(other.long_name), "Stage left rack, 2 ports");
     other.ports[0].port_address = 0x0205;     /* output 0:2:5 */
     other.ports[0].data_active = true;
-    other.ports[1].port_address = 0x0123;     /* input 1:2:3, same as this node's */
-    other.ports[1].data_active = true;
     build_reply(b, &other, idx);
     return ARTNET_REPLY_LEN;
 }
@@ -678,13 +687,6 @@ static void test_peer_reply_parsed(void)
     CHECK_EQ(r->ports[0].type, 0x80);
     CHECK_EQ(r->ports[0].out_address, 0x0205);
     CHECK(r->ports[0].good_output & 0x80);
-
-    feed_from(b, peer_reply(b, PEER_IP, PEER_MAC, 1), IP(2, 0, 0, 20));
-    CHECK_EQ(peer.calls, 2);
-    CHECK_EQ(r->bind_index, 2);
-    CHECK_EQ(r->ports[0].type, 0x40);
-    CHECK_EQ(r->ports[0].in_address, 0x0123);
-    CHECK(r->ports[0].good_input & 0x80);
 }
 
 static void test_peer_reply_names_terminated(void)
@@ -774,6 +776,7 @@ int main(void)
 {
     s_an_pristine = s_an;
     RUN(test_artdmx_valid);
+    RUN(test_artdmx_sender);
     RUN(test_artdmx_port_address);
     RUN(test_artdmx_short_frame);
     RUN(test_artdmx_truncated_uses_what_arrived);
