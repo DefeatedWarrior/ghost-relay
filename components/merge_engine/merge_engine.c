@@ -132,6 +132,14 @@ static port_ctx_t *ctx_create(uint8_t port)
     return ctx;
 }
 
+/* Log name of a slot: Ghost Relay's one output universe, or "Slot N" */
+static const char *slot_name(uint8_t slot)
+{
+    static const char *const names[] = {"Slot 1", "Slot 2", "Slot 3", "Slot 4"};
+    if (slot == MERGE_SLOT_OUT) return "Output universe";
+    return slot >= 1 && slot <= 4 ? names[slot - 1] : "Slot ?";
+}
+
 static const char *proto_name(source_protocol_t p)
 {
     switch (p) {
@@ -147,11 +155,11 @@ static void log_source(const char *what, uint8_t port, const source_t *s)
     uint32_t ip = s->ip;
     if (s->protocol == SOURCE_PROTOCOL_DMX_IN) {
         /* source_ip is the input port number */
-        ESP_LOGI(TAG, "Port %u: %s DMX-in source port %u", port, what, (unsigned)ip);
+        ESP_LOGI(TAG, "%s: %s DMX-in source port %u", slot_name(port), what, (unsigned)ip);
         return;
     }
-    ESP_LOGI(TAG, "Port %u: %s %s source %u.%u.%u.%u \"%s\" prio %u%s",
-             port, what, proto_name(s->protocol),
+    ESP_LOGI(TAG, "%s: %s %s source %u.%u.%u.%u \"%s\" prio %u%s",
+             slot_name(port), what, proto_name(s->protocol),
              (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
              (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF),
              s->name, s->priority, s->backup ? " (backup)" : "");
@@ -198,7 +206,7 @@ static bool cancel_filter(port_ctx_t *ctx, uint8_t port, const merge_input_t *in
             ctx->sole = true;
             ctx->sole_ip = in->source_ip;
             uint32_t ip = in->source_ip;
-            ESP_LOGI(TAG, "Port %u: merge cancelled, only %u.%u.%u.%u's ArtDmx is taken", port,
+            ESP_LOGI(TAG, "%s: merge cancelled, only %u.%u.%u.%u's ArtDmx is taken", slot_name(port),
                      (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
                      (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF));
             return true;
@@ -216,11 +224,19 @@ static bool cancel_filter(port_ctx_t *ctx, uint8_t port, const merge_input_t *in
     return true;
 }
 
+static int64_t source_timeout_us(const port_ctx_t *ctx, const source_t *s)
+{
+    if (s->protocol == SOURCE_PROTOCOL_SACN && ctx->timeout_us > MERGE_SACN_TIMEOUT_US) {
+        return MERGE_SACN_TIMEOUT_US;
+    }
+    return ctx->timeout_us;
+}
+
 static void expire_sources(port_ctx_t *ctx, uint8_t port, int64_t now)
 {
     for (uint8_t i = 0; i < MERGE_MAX_SOURCES; i++) {
         source_t *s = &ctx->sources[i];
-        if (s->in_use && (now - s->last_rx_us) > ctx->timeout_us) {
+        if (s->in_use && (now - s->last_rx_us) > source_timeout_us(ctx, s)) {
             log_source("lost (timeout)", port, s);
             ctx->stats.source_timeouts++;
             remove_source(ctx, i);
@@ -314,7 +330,7 @@ esp_err_t merge_engine_config(uint8_t port, merge_mode_t mode, uint32_t timeout_
     ctx->timeout_us = (int64_t)timeout_ms * 1000;
     xSemaphoreGive(ctx->mutex);
 
-    ESP_LOGI(TAG, "Port %u: merge mode %d, timeout %" PRIu32 " ms", port, mode, timeout_ms);
+    ESP_LOGI(TAG, "%s: merge mode %d, timeout %" PRIu32 " ms", slot_name(port), mode, timeout_ms);
     return ESP_OK;
 }
 
@@ -702,7 +718,7 @@ static bool sync_eligible(const port_ctx_t *ctx, merge_sync_t kind, uint32_t ip,
 static void sync_leave(port_ctx_t *ctx, uint8_t port, const char *why)
 {
     if (ctx->sync != MERGE_SYNC_NONE) {
-        ESP_LOGI(TAG, "Port %u: %s sync off (%s)", port,
+        ESP_LOGI(TAG, "%s: %s sync off (%s)", slot_name(port),
                  ctx->sync == MERGE_SYNC_ARTNET ? "Art-Net" : "sACN", why);
     }
     ctx->sync = MERGE_SYNC_NONE;
@@ -763,7 +779,7 @@ esp_err_t merge_engine_get_output(uint8_t port, uint8_t *data)
         ctx->failsafe = failsafe;
         if (failsafe) {
             static const char *names[] = {"hold last look", "zero", "full", "scene", "stop output"};
-            ESP_LOGW(TAG, "Port %u: all sources lost, failsafe: %s", port,
+            ESP_LOGW(TAG, "%s: all sources lost, failsafe: %s", slot_name(port),
                      ctx->loss <= LOSS_LAST ? names[ctx->loss] : "?");
         }
     }
@@ -793,7 +809,7 @@ static uint8_t sync_latch(merge_sync_t kind, uint32_t ip, uint16_t addr)
         xSemaphoreTake(ctx->mutex, portMAX_DELAY);
         if (compute_net(ctx, p, now, out) && sync_eligible(ctx, kind, ip, addr, NULL)) {
             if (ctx->sync != kind || ctx->sync_ip != ip || ctx->sync_addr != addr) {
-                ESP_LOGI(TAG, "Port %u: %s sync on", p,
+                ESP_LOGI(TAG, "%s: %s sync on", slot_name(p),
                          kind == MERGE_SYNC_ARTNET ? "Art-Net" : "sACN");
             }
             memcpy(ctx->held, out, 512);
@@ -904,7 +920,7 @@ esp_err_t merge_engine_blackout(uint8_t port)
     ctx->sync = MERGE_SYNC_NONE;
     cancel_clear(ctx);
     xSemaphoreGive(ctx->mutex);
-    ESP_LOGI(TAG, "Port %u blackout", port);
+    ESP_LOGI(TAG, "%s blackout", slot_name(port));
     return ESP_OK;
 }
 

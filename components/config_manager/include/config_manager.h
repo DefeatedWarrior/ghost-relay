@@ -87,6 +87,14 @@ typedef struct {
  * requires a different one (or none: an empty AP password is an open
  * network). */
 #define CONFIG_DEFAULT_AP_PASSWORD "12345678"
+
+/* A source is lost after this many seconds without data. Art-Net senders
+ * repeat unchanged levels only about once a second, and Wi-Fi loses a few
+ * packets: 3 s (the default up to settings version 3) dropped sources that
+ * were still there. */
+#define CONFIG_MERGE_TIMEOUT_DEFAULT 10
+/* The settings file version this firmware writes */
+#define CONFIG_FILE_VERSION 4
 #define CONFIG_ADMIN_USER          "admin"
 #define CONFIG_ADMIN_HASH_HEX      64   /* PBKDF2-HMAC-SHA256 output, hex */
 #define CONFIG_ADMIN_SALT_HEX      32   /* 16 random bytes, hex */
@@ -155,7 +163,9 @@ typedef struct {
     } outputs;
 
     struct {
-        uint8_t timeout_seconds;      // source timeout (1-60 s)
+        uint8_t timeout_seconds;      // source timeout (1-60 s, default
+                                      // CONFIG_MERGE_TIMEOUT_DEFAULT); sACN
+                                      // sources go after 2.5 s at most
     } merge;
 
     struct {

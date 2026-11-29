@@ -187,7 +187,7 @@ static void config_set_defaults_into(config_t *c)
         c->ports[i].mode = (dmx_mode_t)board_hw()->dmx[i].default_mode;
     }
 
-    c->merge.timeout_seconds = 3;
+    c->merge.timeout_seconds = CONFIG_MERGE_TIMEOUT_DEFAULT;
     outputs_defaults(c);
 
     default_names(c->network.ap_ssid, sizeof(c->network.ap_ssid),
@@ -358,7 +358,7 @@ bool config_sanitize(config_t *c)
 
     changed |= sanitize_outputs(c);
 
-    CLAMP_FIELD(c->merge.timeout_seconds, 1, 60, 3);
+    CLAMP_FIELD(c->merge.timeout_seconds, 1, 60, CONFIG_MERGE_TIMEOUT_DEFAULT);
     CLAMP_FIELD(c->node_info.led_brightness, 0, 100, 100);
 
     if (c->node_info.short_name[0] == '\0') {
@@ -818,7 +818,7 @@ static esp_err_t to_json(char **json_str)
         return ESP_FAIL;
     }
 
-    cJSON_AddNumberToObject(root, "version", 3);
+    cJSON_AddNumberToObject(root, "version", CONFIG_FILE_VERSION);
 
     // Network
     cJSON *network = cJSON_AddObjectToObject(root, "network");
@@ -999,14 +999,19 @@ static esp_err_t parse_json(const char *json_str, bool from_file)
         const cJSON *po = cJSON_GetObjectItemCaseSensitive(root, key);
         if (json_get_int(po, "mode", DMX_MODE_DISABLED, DMX_MODE_RDM_RESPONDER, &v)) c->ports[i].mode = (dmx_mode_t)v;
     }
-    /* Files from before this version (Ghostlight, Stage 1): saved again in
-     * the slim shape */
+    /* Files from before this version are saved again: below 3 (Ghostlight,
+     * Stage 1) in the slim shape; below 4 with the old 3 s source timeout,
+     * which becomes the new default */
     const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "version");
-    bool legacy = from_file && (!cJSON_IsNumber(version) || version->valueint < 3);
+    int file_version = cJSON_IsNumber(version) ? version->valueint : 0;
+    bool legacy = from_file && file_version < CONFIG_FILE_VERSION;
 
     const cJSON *merge = cJSON_GetObjectItemCaseSensitive(root, "merge");
     if (cJSON_IsObject(merge)) {
         if (json_get_int(merge, "timeout_seconds", 1, 60, &v)) c->merge.timeout_seconds = v;
+    }
+    if (from_file && file_version < 4 && c->merge.timeout_seconds == 3) {
+        c->merge.timeout_seconds = CONFIG_MERGE_TIMEOUT_DEFAULT;
     }
 
     outputs_from_json(cJSON_GetObjectItemCaseSensitive(root, "outputs"), c);

@@ -42,7 +42,7 @@ tools/build.sh relay8-pico flash monitor
 | 2.8 | Pull the DMX cable while relays are on | Within a few seconds (wired loss 1 s, then the merge engine's failsafe) every relay goes off (loss "off") and the LED blinks amber (signal lost). Note the time it takes. |
 | 2.9 | Set output 1's loss to "stay", repeat 2.8 | Relay 1 stays as it was. |
 | 2.10 | Switching settings, "Wired against network": wired first; Art-Net and wired both sending | Wired wins. Pull the cable: Art-Net takes over. |
-| 2.12 | Two Art-Net programs on the same laptop, same universe: one holds channel 1 at 255, the other at 0 | Relay 1 stays on, steady (HTP). Stop the first program: off after the source timeout (3 s). |
+| 2.12 | Two Art-Net programs on the same laptop, same universe: one holds channel 1 at 255, the other at 0 | Relay 1 stays on, steady (HTP). Stop the first program: off after the source timeout (10 s by default). |
 | 2.11 | Art-Net on universe 5 (not the one set) | Relays don't follow; the log says `not routed` at most every 5 s. |
 
 ## 3. Never transmits on the DMX line

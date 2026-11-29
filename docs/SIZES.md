@@ -53,6 +53,9 @@ crash. Compiled only.
 | `esp32-devkitc-minimal` | 1,039,120 B | 50,132 B used, 130,604 B left (27.7%) | 104,322 B used, 26,750 B left (79.6%) |
 | `esp32s3-devkitc` | 1,097,552 B | 136,587 B used, 209,269 B left (39.5%) | n/a (S3 D/IRAM shared) |
 
+The 10 s source timeout (settings version 4, sACN capped at 2.5 s) added
+117 B to the `relay8-pico` image and no static DRAM or IRAM.
+
 `relay8-pico` lost 4.6 KB of image and 656 B of IRAM. Most of the DMX IRAM
 is the vendored `esp_dmx` UART interrupt, which receiving needs.
 

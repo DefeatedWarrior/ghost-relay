@@ -82,7 +82,7 @@ static void test_defaults_are_clean(void)
     CHECK_EQ(cfg->outputs.universe.artnet, 0);
     CHECK_EQ(cfg->outputs.universe.sacn, 1);
     CHECK_EQ(cfg->outputs.universe.from, OUT_FROM_BOTH);
-    CHECK_EQ(cfg->merge.timeout_seconds, 3);
+    CHECK_EQ(cfg->merge.timeout_seconds, CONFIG_MERGE_TIMEOUT_DEFAULT);
     CHECK_EQ(cfg->node_info.led_brightness, 100);
     CHECK_STR(cfg->network.ap_ssid, "GhostRelay-CDEF");
 }
@@ -560,7 +560,7 @@ static void test_load_oversized_file(void)
     host_storage_put("config.json", big, n);
     free(big);
     CHECK_EQ(config_load(), ESP_OK);
-    CHECK_EQ(cfg->merge.timeout_seconds, 3);
+    CHECK_EQ(cfg->merge.timeout_seconds, CONFIG_MERGE_TIMEOUT_DEFAULT);
 }
 
 static void test_load_legacy_file(void)
@@ -585,15 +585,42 @@ static void test_load_legacy_file(void)
     CHECK(file != NULL);
     char saved[8192] = {0};
     memcpy(saved, file, len < sizeof(saved) - 1 ? len : sizeof(saved) - 1);   /* not terminated */
-    CHECK(strstr(saved, "\"version\":3") != NULL);
+    CHECK(strstr(saved, "\"version\":4") != NULL);
     CHECK(strstr(saved, "send_to") == NULL);
     CHECK(strstr(saved, "tester") == NULL);
     CHECK(strstr(saved, "universe_primary") == NULL);
 
-    /* a version 3 file that needs nothing is not written again */
+    /* a version 4 file that needs nothing is not written again */
     host_storage_writes = 0;
     config_init();
     CHECK_EQ(config_load(), ESP_OK);
+    CHECK_EQ(host_storage_writes, 0);
+}
+
+static void test_load_version3_timeout(void)
+{
+    /* Version 3 kept the old 3 s default: it becomes 10 s and the file is
+     * saved again. A timeout someone chose stays. */
+    const char *v3 = "{\"version\":3,\"merge\":{\"timeout_seconds\":3}}";
+    host_storage_put("config.json", v3, strlen(v3));
+    host_storage_writes = 0;
+    CHECK_EQ(config_load(), ESP_OK);
+    CHECK_EQ(cfg->merge.timeout_seconds, CONFIG_MERGE_TIMEOUT_DEFAULT);
+    CHECK_EQ(host_storage_writes, 1);
+
+    config_init();
+    const char *chosen = "{\"version\":3,\"merge\":{\"timeout_seconds\":5}}";
+    host_storage_put("config.json", chosen, strlen(chosen));
+    CHECK_EQ(config_load(), ESP_OK);
+    CHECK_EQ(cfg->merge.timeout_seconds, 5);
+
+    /* version 4: 3 s is a choice now */
+    config_init();
+    const char *v4 = "{\"version\":4,\"merge\":{\"timeout_seconds\":3}}";
+    host_storage_put("config.json", v4, strlen(v4));
+    host_storage_writes = 0;
+    CHECK_EQ(config_load(), ESP_OK);
+    CHECK_EQ(cfg->merge.timeout_seconds, 3);
     CHECK_EQ(host_storage_writes, 0);
 }
 
@@ -785,6 +812,7 @@ int main(void)
     RUN(test_snapshot);
     RUN(test_load_oversized_file);
     RUN(test_load_legacy_file);
+    RUN(test_load_version3_timeout);
     RUN(test_load_bad_credentials_dropped);
     RUN(test_sanitize_clamps_every_field);
     RUN(test_sanitize_keeps_range_edges);

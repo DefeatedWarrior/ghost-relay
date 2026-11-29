@@ -57,7 +57,7 @@ def default_config():
                     'wifi_profiles': [{'ssid': 'Studio', 'priority': 0, 'has_password': True, 'use_static_ip': False,
                                        'static_ip': '', 'gateway': '', 'netmask': ''}]},
         'port1': {'mode': 4},
-        'merge': {'timeout_seconds': 3},
+        'merge': {'timeout_seconds': 10},
         'outputs': {
             'count': NOUT, 'surge_ms': 50,
             'universe': {'artnet': 0, 'sacn': 1, 'protocol_mode': 4, 'merge_mode': 0, 'from': 'both',

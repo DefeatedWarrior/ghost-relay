@@ -398,6 +398,32 @@ static void test_source_timeout(void)
     CHECK(!merge_engine_is_output_active(1));
 }
 
+/* A long timeout (Ghost Relay's 10 s default) keeps a quiet Art-Net sender;
+ * sACN sources still go after E1.31's 2.5 s */
+static void test_sacn_timeout_capped(void)
+{
+    merge_engine_config(1, MERGE_MODE_HTP, 10000);
+    push_artnet(1, IP_A, fill(10), 512);
+    push_sacn(1, CID_A, 100, 1, fill(20), 512);
+    host_advance_ms(1500);
+    push_artnet(1, IP_A, fill(10), 512);
+    host_advance_ms(1100);          /* sACN silent for 2.6 s */
+    get(1);
+    merge_stats_t st;
+    merge_engine_get_stats(1, &st);
+    CHECK_EQ(st.source_timeouts, 1);
+    CHECK_EQ(st.active_sources, 1);
+    CHECK_EQ(out[0], 10);
+    host_advance_ms(8800);          /* Art-Net silent for 9.9 s: still there */
+    get(1);
+    CHECK(merge_engine_is_output_active(1));
+    merge_engine_get_stats(1, &st);
+    CHECK_EQ(st.source_timeouts, 1);
+    host_advance_ms(200);           /* 10.1 s */
+    get(1);
+    CHECK(!merge_engine_is_output_active(1));
+}
+
 static void test_timeout_clamped(void)
 {
     merge_engine_config(1, MERGE_MODE_HTP, 1);      /* raised to 500 ms */
@@ -1001,5 +1027,6 @@ int main(void)
     RUN(test_cancel_merge_undone);
     RUN(test_cancel_merge_request_expires);
     RUN(test_cancel_merge_again);
+    RUN(test_sacn_timeout_capped);
     return test_summary();
 }

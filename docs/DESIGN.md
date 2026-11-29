@@ -93,7 +93,7 @@ host-tested, nothing on hardware):
   `config_sanitize()` (a refused mode becomes the board's default),
   `config_update_problem()` (the web API is told "off, a DMX input or an RDM
   responder") and `dmx_handler_configure_port()`.
-- **Settings** (JSON `version` 3): a port has only `mode`; `outputs.universe`
+- **Settings** (JSON `version` 3, 4 since the source timeout change): a port has only `mode`; `outputs.universe`
   is one object (`artnet`, `sacn`, `protocol_mode`, `merge_mode` HTP or LTP,
   `from`, `wired_port`, `precedence`); the patch has a start address and a
   list of plain addresses; `merge` has only `timeout_seconds`; no tester,
@@ -288,6 +288,24 @@ pins while Wi-Fi is on.
   `test_boards_relay8` build the 1-port relay8-pico. Since the strip-down
   `test_artnet` uses one Art-Net port and `test_merge` configures both merge
   slots in `reset()`.
+
+## Source timeout (29 November 2026, after a bench log)
+
+Two Art-Net programs on one computer, over Wi-Fi: each repeated unchanged
+levels only about every 1.3 s, and one was dropped once by the 3 s source
+timeout and came back a second later. While it was gone the relays followed
+the other source alone (a relay only it held on would have dropped).
+
+- `merge.timeout_seconds` defaults to 10 s (`CONFIG_MERGE_TIMEOUT_DEFAULT`),
+  still 1-60 s on the web page ("Source lost after").
+- Settings file version 4. A version 3 (or older) file with the old 3 s
+  default gets 10 s and is saved again; any other value is kept.
+- sACN sources are lost after 2.5 s at most (E1.31 network data loss,
+  `MERGE_SACN_TIMEOUT_US`); Art-Net and wired DMX use the setting. Wired DMX
+  also has its own 1 s signal loss in the driver.
+- Trade-off: when every network source stops, the relays' loss action
+  starts after 10 s instead of 3 s.
+- The merge engine's log names slot 1 "Output universe" instead of "Port 1".
 
 ## Browser flasher (29 November 2026, not published yet)
 

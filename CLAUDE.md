@@ -88,8 +88,9 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   `esp_dmx` still has send code, never called.
 - One output universe: merge slot `MERGE_SLOT_OUT` (slots exist only once
   `merge_engine_config()` made them) and one Art-Net port
-  (`ARTNET_NODE_PORTS` 1). Settings files below `version` 3 are migrated
-  and saved again on load.
+  (`ARTNET_NODE_PORTS` 1). Settings files below `version` 4
+  (`CONFIG_FILE_VERSION`) are migrated and saved again on load; a version 3
+  file's 3 s source timeout becomes 10 s.
 - Outputs are off before their pins become outputs, on restart, on a panic
   (`--wrap=esp_panic_handler`, IRAM only) and during a firmware update. Any
   new output driver must keep that (`safe`, `panic_safe`).

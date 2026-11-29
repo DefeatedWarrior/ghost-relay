@@ -44,6 +44,9 @@ extern "C" {
 
 /** Default source-loss timeout (E1.31 network data loss = 2.5 s) */
 #define MERGE_DEFAULT_TIMEOUT_US 2500000
+/** sACN sources are lost after this at the latest, whatever the slot's
+ *  timeout (E1.31 network data loss); Art-Net and wired DMX use the slot's */
+#define MERGE_SACN_TIMEOUT_US 2500000
 
 /** Priority assigned to Art-Net sources (same as the sACN default) */
 #define MERGE_ARTNET_PRIORITY 100
