@@ -1,5 +1,7 @@
 # Ghost Relay
 
+![Ghost Relay](wiki/images/hero.svg)
+
 ESP32 firmware for relay units that follow wired DMX/RDM, Art-Net and sACN.
 It is meant to cover relay boards with 1 to 16 relays on the classic ESP32 and
 the ESP32-S3, set up in the browser, with compiled-in plugins for sensors and

@@ -32,13 +32,18 @@ Either way works:
 - **Over Wi-Fi**: join the unit's own network, `GhostRelay-` and four
   letters and digits, password `12345678`, and open
   [http://192.168.4.1](http://192.168.4.1). A first-run box asks for a page
-  password (user `admin`) and a new password for the unit's network.
+  password (user `admin`) and a new password for the unit's network (or
+  none, for an open network).
+
+![The first-run setup box on the unit's web page](images/web-setup.jpg)
 
 Until that first setup is done the status LED blinks purple slowly.
 
 ## 3. Set the address and test the relays
 
 On the unit's web page:
+
+![The DMX address part of the web page](images/web-address.jpg)
 
 1. **DMX address**: the Art-Net universe (Port-Address), the sACN universe
    and the **start address**. Relay 1 follows the start address, relay 2 the

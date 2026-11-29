@@ -9,6 +9,8 @@ data to the network.
 
 ## How sources combine
 
+![How sources merge into the relays](images/signal-flow.svg)
+
 - **Several network sources** (two consoles, or two programs on the same
   computer) merge **HTP** by default: for each address the highest level
   wins. LTP (latest wins) is the other choice. Art-Net senders are told apart

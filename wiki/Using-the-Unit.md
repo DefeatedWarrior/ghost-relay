@@ -2,7 +2,9 @@
 
 Open the unit's address in a browser (or `http://<name>.local/`). Sign in
 as `admin` with the page password, unless sign-in is off. The page has five
-parts.
+parts, and works on a phone too.
+
+![The web page on a phone](images/web-phone.jpg)
 
 ## DMX address
 
@@ -16,6 +18,8 @@ parts.
 
 ## Relays
 
+![The relays: name, address, level, state and test buttons](images/web-relays.jpg)
+
 Each relay shows its address, the level it receives and its state, with why
 it is in that state (DMX, DMX lost, test, all off, no data).
 
@@ -24,6 +28,8 @@ it is in that state (DMX, DMX lost, test, all off, no data).
 - **All off (30 s)**: every relay off for 30 seconds; **Release all off** ends it early.
 
 ### Switching settings
+
+![Switching settings with the defaults](images/web-switching.jpg)
 
 | Setting | Default | What it does |
 |---|---|---|

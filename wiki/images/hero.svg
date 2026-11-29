@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Helvetica, Arial, sans-serif">
+  <title>Ghost Relay: relays that follow Art-Net, sACN and wired DMX</title>
+  <defs>
+    <radialGradient id="bg" cx="70%" cy="40%" r="80%">
+      <stop offset="0" stop-color="#211f2b"/><stop offset="1" stop-color="#0e0d12"/>
+    </radialGradient>
+    <linearGradient id="relay" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f6fd6"/><stop offset="1" stop-color="#1d4ea3"/>
+    </linearGradient>
+    <linearGradient id="fader" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#f2b441" stop-opacity=".25"/><stop offset="1" stop-color="#f2b441"/>
+    </linearGradient>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="7"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+
+  <!-- title -->
+  <text x="110" y="330" fill="#e9e6df" font-size="104" font-weight="800" letter-spacing="-2">Ghost Relay</text>
+  <text x="114" y="400" fill="#9a97a3" font-size="34">Relays that follow Art-Net, sACN</text>
+  <text x="114" y="446" fill="#9a97a3" font-size="34">and wired DMX</text>
+  <g font-size="22" font-weight="700">
+    <rect x="114" y="500" width="132" height="46" rx="23" fill="#f2b441" fill-opacity=".14" stroke="#f2b441" stroke-opacity=".5"/>
+    <text x="180" y="530" text-anchor="middle" fill="#f2b441">ESP32</text>
+    <rect x="262" y="500" width="160" height="46" rx="23" fill="#6fcf97" fill-opacity=".12" stroke="#6fcf97" stroke-opacity=".5"/>
+    <text x="342" y="530" text-anchor="middle" fill="#6fcf97">1 to 16</text>
+    <rect x="438" y="500" width="174" height="46" rx="23" fill="#6aa9ff" fill-opacity=".12" stroke="#6aa9ff" stroke-opacity=".5"/>
+    <text x="525" y="530" text-anchor="middle" fill="#6aa9ff">DMX / RDM</text>
+  </g>
+
+  <!-- levels (faders) feeding relays -->
+  <g transform="translate(860,150)">
+    <text x="0" y="0" fill="#9a97a3" font-size="20" font-family="Menlo, Consolas, monospace">DMX 1–8</text>
+    <g>
+      <rect x="0"   y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="0"   y="62"  width="64" height="148" rx="8" fill="url(#fader)"/>
+      <rect x="86"  y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="86"  y="32"  width="64" height="178" rx="8" fill="url(#fader)"/>
+      <rect x="172" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="172" y="76"  width="64" height="134" rx="8" fill="url(#fader)"/>
+      <rect x="258" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="258" y="96"  width="64" height="114" rx="8" fill="url(#fader)"/>
+      <rect x="344" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="344" y="156" width="64" height="54"  rx="8" fill="url(#fader)"/>
+      <rect x="430" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="430" y="200" width="64" height="10"  rx="5" fill="url(#fader)"/>
+      <rect x="516" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="516" y="206" width="64" height="4"   rx="2" fill="url(#fader)"/>
+      <rect x="602" y="30" width="64" height="180" rx="8" fill="#1a1922"/><rect x="602" y="168" width="64" height="42"  rx="8" fill="url(#fader)"/>
+    </g>
+    <!-- threshold line -->
+    <line x1="-14" y1="120" x2="680" y2="120" stroke="#f2b441" stroke-width="2" stroke-dasharray="8 6" opacity=".7"/>
+    <text x="684" y="126" fill="#f2b441" font-size="18" opacity=".9">128</text>
+  </g>
+
+  <!-- relay board -->
+  <g transform="translate(830,420)">
+    <rect x="0" y="0" width="740" height="330" rx="22" fill="#14311f" stroke="#2c5a3d" stroke-width="2"/>
+    <g>
+      <!-- 8 relays -->
+      <g id="r">
+        <rect x="30" y="40" width="64" height="150" rx="8" fill="url(#relay)"/>
+        <rect x="38" y="52" width="48" height="20" rx="3" fill="#ffffff" fill-opacity=".14"/>
+      </g>
+      <use href="#r" x="86"/><use href="#r" x="172"/><use href="#r" x="258"/><use href="#r" x="344"/>
+      <use href="#r" x="430"/><use href="#r" x="516"/><use href="#r" x="602"/>
+    </g>
+    <!-- relay LEDs: 1-4 on, 5-8 off -->
+    <g>
+      <circle cx="62"  cy="230" r="14" fill="#eb5757" filter="url(#glow)"/><circle cx="62"  cy="230" r="9" fill="#ff7b7b"/>
+      <circle cx="148" cy="230" r="14" fill="#eb5757" filter="url(#glow)"/><circle cx="148" cy="230" r="9" fill="#ff7b7b"/>
+      <circle cx="234" cy="230" r="14" fill="#eb5757" filter="url(#glow)"/><circle cx="234" cy="230" r="9" fill="#ff7b7b"/>
+      <circle cx="320" cy="230" r="14" fill="#eb5757" filter="url(#glow)"/><circle cx="320" cy="230" r="9" fill="#ff7b7b"/>
+      <circle cx="406" cy="230" r="9" fill="#3a2222"/>
+      <circle cx="492" cy="230" r="9" fill="#3a2222"/>
+      <circle cx="578" cy="230" r="9" fill="#3a2222"/>
+      <circle cx="664" cy="230" r="9" fill="#3a2222"/>
+    </g>
+    <!-- terminals -->
+    <g fill="#2f6fd6">
+      <rect x="30"  y="268" width="64" height="40" rx="5"/><rect x="116" y="268" width="64" height="40" rx="5"/>
+      <rect x="202" y="268" width="64" height="40" rx="5"/><rect x="288" y="268" width="64" height="40" rx="5"/>
+      <rect x="374" y="268" width="64" height="40" rx="5"/><rect x="460" y="268" width="64" height="40" rx="5"/>
+      <rect x="546" y="268" width="64" height="40" rx="5"/><rect x="632" y="268" width="64" height="40" rx="5"/>
+    </g>
+    <g fill="#9fc0f5" font-size="22" font-weight="700" text-anchor="middle">
+      <text x="62" y="296">1</text><text x="148" y="296">2</text><text x="234" y="296">3</text><text x="320" y="296">4</text>
+      <text x="406" y="296">5</text><text x="492" y="296">6</text><text x="578" y="296">7</text><text x="664" y="296">8</text>
+    </g>
+  </g>
+
+  <!-- status LED -->
+  <circle cx="1528" cy="378" r="16" fill="#6fcf97" filter="url(#glow)"/><circle cx="1528" cy="378" r="9" fill="#a6f0c4"/>
+</svg>

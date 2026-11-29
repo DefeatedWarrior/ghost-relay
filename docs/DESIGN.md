@@ -356,6 +356,11 @@ the other source alone (a relay only it held on would have dropped).
   list, `docs.html` and the search index. Re-run it after editing `wiki/`.
 - Facts in the wiki come from the code (defaults, LED states, resets,
   limits). Change the wiki in the same commit as behaviour it describes.
+- `wiki/images/`: hand-drawn SVG diagrams (signal flow, `relay8-pico`
+  wiring, status LED, banner) and screenshots of the web page taken from
+  `tools/ui_mock.py` (which now shows the real `PROJECT_VER` and the
+  firmware's 0 ms switch-on delay). Retake the screenshots when the page
+  changes. No photos of the real unit yet.
 
 ## Later
 

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" width="900" height="400" font-family="Helvetica, Arial, sans-serif">
+  <title>Ghost Relay status LED colours and what they mean</title>
+  <defs>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="4"/></filter>
+  </defs>
+  <rect width="900" height="400" rx="16" fill="#15141b"/>
+  <text x="30" y="40" fill="#e9e6df" font-size="19" font-weight="700">Status LED</text>
+  <text x="30" y="60" fill="#9a97a3" font-size="12.5">The first state that applies wins: the left column top to bottom, then the right.</text>
+
+  <!-- column 1 -->
+  <g font-size="14" fill="#e9e6df">
+    <g transform="translate(50,100)">
+      <circle r="11" fill="#ffffff" filter="url(#glow)" opacity=".6"/><circle r="9" fill="#ffffff"/>
+      <text x="26" y="-2" font-weight="700">White, fast blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">Identify (full brightness)</text>
+    </g>
+    <g transform="translate(50,158)">
+      <circle r="9" fill="none" stroke="#3a3845" stroke-width="2"/>
+      <text x="26" y="-2" font-weight="700">Off</text><text x="26" y="15" font-size="12" fill="#9a97a3">Muted by an Art-Net console</text>
+    </g>
+    <g transform="translate(50,216)">
+      <circle r="11" fill="#f2994a" filter="url(#glow)" opacity=".6"/><circle r="9" fill="#f2994a"/>
+      <text x="26" y="-2" font-weight="700">Orange, fast blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">Quick power-up counted toward a reset</text>
+    </g>
+    <g transform="translate(50,274)">
+      <circle r="11" fill="#eb5757" filter="url(#glow)" opacity=".6"/><circle r="9" fill="#eb5757"/>
+      <text x="26" y="-2" font-weight="700">Red, fast blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">Fault: relays or network</text>
+    </g>
+    <g transform="translate(50,332)">
+      <circle r="9" fill="#eb5757" opacity=".55"/>
+      <text x="26" y="-2" font-weight="700">Red, slow blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">Safe mode, relays off</text>
+    </g>
+  </g>
+
+  <!-- column 2 -->
+  <g font-size="14" fill="#e9e6df">
+    <g transform="translate(490,100)">
+      <circle r="9" fill="#bb6bd9" opacity=".75"/>
+      <text x="26" y="-2" font-weight="700">Purple, slow blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">First-run setup not done</text>
+    </g>
+    <g transform="translate(490,158)">
+      <circle r="11" fill="#6fcf97" filter="url(#glow)" opacity=".6"/><circle r="9" fill="#6fcf97"/>
+      <text x="26" y="-2" font-weight="700">Green</text><text x="26" y="15" font-size="12" fill="#9a97a3">Receiving DMX</text>
+    </g>
+    <g transform="translate(490,216)">
+      <circle r="9" fill="#f2b441" opacity=".75"/>
+      <text x="26" y="-2" font-weight="700">Amber, slow blink</text><text x="26" y="15" font-size="12" fill="#9a97a3">DMX lost: relays did their loss action</text>
+    </g>
+    <g transform="translate(490,274)">
+      <circle r="13" fill="#6aa9ff" opacity=".18"/><circle r="9" fill="#6aa9ff" opacity=".7"/>
+      <text x="26" y="-2" font-weight="700">Blue, breathing</text><text x="26" y="15" font-size="12" fill="#9a97a3">On the network, no DMX yet</text>
+    </g>
+    <g transform="translate(490,332)">
+      <circle r="9" fill="#a8d8ff"/>
+      <text x="26" y="-2" font-weight="700">Light blue</text><text x="26" y="15" font-size="12" fill="#9a97a3">Starting up</text>
+    </g>
+  </g>
+</svg>

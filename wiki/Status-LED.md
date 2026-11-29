@@ -2,6 +2,8 @@
 
 One WS2812B shows the unit's state. The first match in this list wins.
 
+![Status LED colours](images/status-led.svg)
+
 | LED | Meaning |
 |---|---|
 | White, fast blink, full brightness | Identify (RDM, the web page or Art-Net locate) |

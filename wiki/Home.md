@@ -1,5 +1,7 @@
 # Ghost Relay
 
+![Ghost Relay: relays that follow Art-Net, sACN and wired DMX](images/hero.svg)
+
 **Relays that follow Art-Net, sACN and wired DMX.** Ghost Relay is firmware
 for ESP32 relay boards: each relay sits on one DMX address and switches on
 and off with it, so a lighting console can run house lights, smoke machines,
@@ -7,6 +9,10 @@ motors or anything on a contactor like a dimmer channel.
 
 > **Version 1.0.0.** Tested on a computer (unit tests and fuzzing) and on
 > the bench with the 8-relay unit. See [Status and Known Issues](Status-and-Known-Issues.md).
+
+## How it works
+
+![Art-Net, sACN and wired DMX merge into one universe; each relay follows one address](images/signal-flow.svg)
 
 ## Where to go
 

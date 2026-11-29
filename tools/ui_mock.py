@@ -24,6 +24,19 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'components', 'web_server', 'web_ui')
+
+
+def project_version():
+    """PROJECT_VER from CMakeLists.txt, so the mock shows the real version."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'CMakeLists.txt')
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith('set(PROJECT_VER'):
+                    return line.split('"')[1]
+    except OSError:
+        pass
+    return '0.0.0'
 FEATURES = ['ethernet', 'sacn', 'rdm', 'web_log', 'mdns']
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -59,7 +72,7 @@ def default_config():
         'port1': {'mode': 4},
         'merge': {'timeout_seconds': 10},
         'outputs': {
-            'count': NOUT, 'surge_ms': 50,
+            'count': NOUT, 'surge_ms': 0,
             'universe': {'artnet': 0, 'sacn': 1, 'protocol_mode': 4, 'merge_mode': 0, 'from': 'both',
                          'wired_port': 1, 'precedence': 'highest'},
             'patch': {'mode': 'consecutive', 'start': 1, 'custom': [0] * NOUT},
@@ -143,7 +156,7 @@ def outputs_status():
 
 def system_info():
     up = int(time.time() - BOOT)
-    r = {'firmware_version': '1.3.0', 'project': 'ghost-relay', 'build_date': 'Nov 29 2026', 'build_time': '20:00:00',
+    r = {'firmware_version': project_version(), 'project': 'ghost-relay', 'build_date': 'Nov 29 2026', 'build_time': '20:00:00',
          'hardware': 'relay8-pico', 'board': 'Ghost Relay 8 (ESP32-PICO-KIT)', 'board_id': 'relay8-pico',
          'chip': 'ESP32-PICO-D4', 'ports': 1, 'port_modes': [MODES_RECEIVE], 'outputs': NOUT,
          'features': FEAT, 'idf_version': 'v5.2.6', 'partition': 'ota_0', 'free_heap': 61234,

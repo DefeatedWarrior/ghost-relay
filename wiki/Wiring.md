@@ -6,6 +6,8 @@ relay board, one MAX485 screw-terminal module and one WS2812B status LED.
 Wi-Fi only, no Ethernet. The source of truth is
 [`relay8_pico.h`](https://github.com/DefeatedWarrior/ghost-relay/blob/main/components/board/include/boards/relay8_pico.h).
 
+![Wiring diagram for relay8-pico](images/wiring-relay8-pico.svg)
+
 ## Pins
 
 | Function | GPIO | Notes |
