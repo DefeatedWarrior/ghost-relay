@@ -1,15 +1,19 @@
-menu "ESP-NODE"
+menu "Ghost Relay"
 
     choice NODE_BOARD
         prompt "Board"
         default BOARD_ESP_NODE_2RDM if IDF_TARGET_ESP32S3
-        default BOARD_ESP32_DEVKITC if IDF_TARGET_ESP32
+        default BOARD_RELAY8_PICO if IDF_TARGET_ESP32
         help
             The hardware the firmware runs on: pins, port count, Ethernet,
             LEDs. Each board has a pin header in
             components/board/include/boards/ and a settings file in
             boards/<name>/sdkconfig.defaults. Build one with
             tools/build.sh <name> (see docs/DEVELOPING.md).
+
+        config BOARD_RELAY8_PICO
+            bool "relay8-pico: ESP32-PICO-KIT V4.1, 8 relays, 1 DMX port (Wi-Fi only)"
+            depends on IDF_TARGET_ESP32
 
         config BOARD_ESP_NODE_2RDM
             bool "ESP-NODE-2RDM prototype (ESP32-S3 N16R8 dev board)"

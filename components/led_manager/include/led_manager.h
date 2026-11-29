@@ -1,6 +1,6 @@
 /**
  * @file led_manager.h
- * @brief LED Manager Component for ESP-NODE-2RDM
+ * @brief LED Manager Component (WS2812 status LED)
  *
  * Handles WS2812 status LED with state machine and priority system.
  */

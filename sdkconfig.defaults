@@ -57,7 +57,7 @@ CONFIG_DMX_ISR_IN_IRAM=y
 # 0x7FF0-0x7FFF is ESTA's range for prototypes; replace with your own
 # ESTA manufacturer ID for a product. Device ID 0xFFFFFFFF = derive from MAC.
 CONFIG_RDM_DEVICE_UID_MAN_ID=0x7ff0
-CONFIG_RDM_MANUFACTURER_LABEL="ESP-NODE-2RDM"
+CONFIG_RDM_MANUFACTURER_LABEL="Ghost Relay"
 
 # --- Compiler Optimization ---
 CONFIG_COMPILER_OPTIMIZATION_PERF=y

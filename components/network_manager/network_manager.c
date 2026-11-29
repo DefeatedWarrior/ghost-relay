@@ -70,7 +70,7 @@ static EventGroupHandle_t s_bits;
 static StaticEventGroup_t s_bits_buf;
 static SemaphoreHandle_t s_wifi_lock;    /* recursive: all WiFi driver calls */
 static SemaphoreHandle_t s_state_lock;   /* s_state / s_status */
-static char s_hostname[32] = "esp-node";
+static char s_hostname[32] = "ghost-relay";
 
 static esp_netif_t *s_eth_netif;
 static esp_netif_t *s_sta_netif;
@@ -469,7 +469,7 @@ void network_set_hostname(const char *hostname)
     }
     s_hostname[j] = '\0';
     if (j == 0) {
-        snprintf(s_hostname, sizeof(s_hostname), "esp-node");
+        snprintf(s_hostname, sizeof(s_hostname), "ghost-relay");
     }
     if (s_eth_netif) esp_netif_set_hostname(s_eth_netif, s_hostname);
     if (s_sta_netif) esp_netif_set_hostname(s_sta_netif, s_hostname);
@@ -637,7 +637,7 @@ esp_err_t network_ethernet_connect(const ip_config_t *config)
 
 #if !CONFIG_NODE_ETHERNET
     (void)config;
-    return ESP_ERR_NOT_SUPPORTED;   /* menuconfig: ESP-NODE > Features > Wired Ethernet */
+    return ESP_ERR_NOT_SUPPORTED;   /* menuconfig: Ghost Relay > Features > Wired Ethernet */
 #else
     ESP_LOGI(TAG, "Initialising W5500 SPI Ethernet...");
 

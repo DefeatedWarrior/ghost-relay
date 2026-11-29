@@ -3,16 +3,15 @@
 #
 # Pushing a tag vX.Y.Z builds every board folder under boards/ (the same way
 # build.yml does) and attaches these files to a GitHub Release:
-#   ghostlight-node-<board>-<version>-full.bin  everything, flash at 0x0
-#   ghostlight-node-<board>-<version>-ota.bin   the app, for the web UI upload
-#   flasher.json                                the board list for the flasher
+#   ghost-relay-<board>-<version>-full.bin  everything, flash at 0x0
+#   ghost-relay-<board>-<version>-ota.bin   the app, for the web UI upload
+#   flasher.json                            the board list for the flasher
 #   SHA256SUMS.txt
-# The tag must match PROJECT_VER in CMakeLists.txt (v1.2.0 <-> "1.2.0").
+# The tag must match PROJECT_VER in CMakeLists.txt (v0.1.0 <-> "0.1.0").
 #
-# The browser flasher lives on https://defeatedwarrior.github.io/flasher.html
-# (repository DefeatedWarrior/DefeatedWarrior.github.io). A workflow there
-# picks up the newest release within a few hours, or straight away when it is
-# run by hand, and copies the full images next to the page.
+# Ghost Relay's browser flasher is not set up yet. It is planned for Will's
+# GitHub page (DefeatedWarrior.github.io), reading flasher.json the way
+# Ghostlight's flasher there does.
 #
 # Running this workflow by hand (Actions > Release > Run workflow) is a dry
 # run: it builds everything and keeps the files as a workflow artifact, but
@@ -139,29 +138,28 @@ jobs:
         if: github.event_name == 'push'
         run: |
           {
-            echo "**Install from your browser:** https://defeatedwarrior.github.io/flasher.html"
-            echo "(Chrome or Edge, over USB). The same page can set up the node's Wi-Fi"
-            echo "and ports over USB. New releases show up there within a few hours."
-            echo
             echo "Two files per board:"
             echo
-            echo "- \`ghostlight-node-<board>-$VERSION-full.bin\`: the complete image for a"
+            echo "- \`ghost-relay-<board>-$VERSION-full.bin\`: the complete image for a"
             echo "  first install or a recovery. Flash it at 0x0, for example with"
             echo "  \`esptool.py write_flash 0x0 <file>\`. Erase the flash first: the node's"
             echo "  settings are lost."
-            echo "- \`ghostlight-node-<board>-$VERSION-ota.bin\`: the update for a node that"
+            echo "- \`ghost-relay-<board>-$VERSION-ota.bin\`: the update for a node that"
             echo "  already runs this firmware. Upload it in the web UI under"
             echo "  Firmware Update. Settings are kept."
             echo
             echo "\`SHA256SUMS.txt\` has the checksums. \`flasher.json\` lists the boards for"
-            echo "the browser flasher."
+            echo "a browser flasher."
+            echo
+            echo "Ghost Relay is based on the Ghostlight Node firmware"
+            echo "(https://github.com/DefeatedWarrior/ghostlight-node-firmware), MIT licence."
           } > release-notes.md
 
       - name: Publish the GitHub Release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v3
         with:
-          name: Ghostlight Node firmware ${{ github.ref_name }}
+          name: Ghost Relay firmware ${{ github.ref_name }}
           body_path: release-notes.md
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

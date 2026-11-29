@@ -1,6 +1,6 @@
 /**
  * @file network_manager.h
- * @brief Network interfaces for ESP-NODE-2RDM
+ * @brief Network interfaces (Ethernet, Wi-Fi, access point)
  *
  * Owns the drivers: W5500 SPI Ethernet, WiFi station and WiFi access point
  * (station and AP can run together). Which of them are used, and when, is

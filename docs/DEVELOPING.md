@@ -2,9 +2,15 @@
 
 This guide covers building for each board, switching features on and off,
 how the code is laid out, and how to add a board or a feature. Every path
-and command here is relative to the top of this repository. The Ghostlight
-Node hardware (KiCad, BOM, docs) is in a separate repository,
-[ghostlight-node](https://github.com/DefeatedWarrior/ghostlight-node).
+and command here is relative to the top of this repository.
+
+Ghost Relay started as a copy of the
+[Ghostlight Node firmware](https://github.com/DefeatedWarrior/ghostlight-node-firmware)
+1.2.1 (commit `80ee490c34d7`), and most of this guide describes what it
+inherited. Ghostlight's Node hardware (KiCad, BOM, docs) is in a separate
+repository, [ghostlight-node](https://github.com/DefeatedWarrior/ghostlight-node);
+Ghost Relay does not need it. Image sizes and memory use per stage are in
+[SIZES.md](SIZES.md).
 
 ## Building
 
@@ -30,9 +36,9 @@ in `build-<board>/sdkconfig`. That file is made the first time you build, from
 `boards/<board>/sdkconfig.defaults`. After you edit either defaults file,
 delete `build-<board>/sdkconfig` so the change takes effect.
 
-Plain `idf.py build` builds the Ghostlight Node rev1 into `build/`, with
-its settings in `./sdkconfig` (`CMakeLists.txt` picks the rev1 defaults when
-no `SDKCONFIG_DEFAULTS` is given). An `sdkconfig` left over from an older
+Plain `idf.py build` builds `relay8-pico` into `build/`, with its settings
+in `./sdkconfig` (`CMakeLists.txt` picks its defaults when no
+`SDKCONFIG_DEFAULTS` is given). An `sdkconfig` left over from an older
 firmware keeps its old settings, so delete it first. For any other board, or
 to always know which board you are building, use `tools/build.sh`.
 
@@ -43,6 +49,13 @@ own chip, PSRAM and pin header (for example `BOARD=esp32-devkitc` uses the
 ESP32 compiler and no PSRAM), and `FEATURES=none` checks with every feature
 switch off. Any warning fails the check.
 
+Any warning fails a real build too. ESP-IDF compiles with `-Werror=all` but
+turns unused-function, unused-variable, unused-but-set-variable and
+deprecated-declarations warnings back into plain warnings. `CMakeLists.txt`
+adds `-Werror` and turns those four back into errors for this repository's
+own components (`main/` and `components/`, `esp_dmx` included). ESP-IDF's and
+the registry's components keep their own flags.
+
 The web UI's build date is the time the app was linked:
 `tools/stamp_build_date.py` writes it into the app description after each
 link (ESP-IDF's own `__DATE__` only changes on a clean build).
@@ -52,6 +65,7 @@ link (ESP-IDF's own `__DATE__` only changes on a clean build).
 
 | Board (`tools/build.sh …`) | Chip | Flash / PSRAM | Partition table | Pin header | Status |
 |---|---|---|---|---|---|
+| `relay8-pico` | ESP32 (ESP32-PICO-KIT V4.1, PICO-D4) | 4 MB / none | `partitions_4mb.csv` | `boards/relay8_pico.h` | Will's 8-relay unit; 1 DMX port, Wi-Fi only; builds, **never run on hardware**, no relay output yet |
 | `esp-node-2rdm` | ESP32-S3 | 16 MB / 8 MB octal | `partitions_16mb.csv` | `boards/esp_node_2rdm.h` | prototype, in use |
 | `ghostlight-rev1` | ESP32-S3 (WROOM-1-N8) | 8 MB / none | `partitions_8mb.csv` | `boards/ghostlight_rev1.h` | PCB in [ghostlight-node](https://github.com/DefeatedWarrior/ghostlight-node), not run yet |
 | `esp32-devkitc` | ESP32 (WROOM-32) | 4 MB / none | `partitions_4mb.csv` | `boards/esp32_devkitc.h` | runs: the 1.2.0 release on a DevKitC boots and answers Art-Net; DMX ports not checked |
@@ -72,7 +86,7 @@ The ESP32 DevKitC wiring is in the comment at the top of
 ## Feature switches
 
 Optional features are build-time switches under
-**menuconfig → ESP-NODE → Features** (`main/Kconfig.projbuild`). All of them
+**menuconfig → Ghost Relay → Features** (`main/Kconfig.projbuild`). All of them
 are on by default.
 
 | Switch | When it is off |
@@ -371,12 +385,14 @@ slower writer can't overwrite a newer file with older settings. Slow work
 
 ## Firmware upload check
 
-Every image carries `"\x01GLBOARD\x02" BOARD_ID "\x03"` (`k_board_tag` in
-`web_server.c`). `POST /api/system/firmware-upload` scans the upload for it
+Every image carries `FW_TAG_PREFIX BOARD_ID "\x03"` (`k_board_tag` in
+`web_server.c`; `FW_TAG_PREFIX` is `"\x01GRBOARD\x02"`, in `fw_tag.h`).
+Ghostlight's images carry `"\x01GLBOARD\x02"`, so neither firmware takes the
+other's image over the web, even for the same board. `POST /api/system/firmware-upload` scans the upload for it
 as it streams in (`fw_tag.c`) and stops as soon as it finds another board's
 ID. An image without the marker (firmware from before the check, or not
 this firmware) is refused at the end. Nothing is written to the boot
-partition in either case. Install those over USB with the browser flasher.
+partition in either case. Install those over USB.
 
 ## Memory and task stacks
 
@@ -589,11 +605,13 @@ venue Wi-Fi are never answered or redirected.
 
 With `CONFIG_NODE_SERIAL_SETUP` (on by default) the node takes commands on
 the port it is flashed through: the console UART (boards with a USB-serial
-chip) and, on the ESP32-S3, the chip's own USB port. The browser flasher
-(**Set up over USB** on
+chip) and, on the ESP32-S3, the chip's own USB port. Ghostlight's browser
+flasher (**Set up over USB** on
 [defeatedwarrior.github.io/flasher.html](https://defeatedwarrior.github.io/flasher.html))
 uses it to set up a node straight after installing it; it also gets a node
-with a lost address or admin password back. One command per line, JSON after
+with a lost address or admin password back. Ghost Relay keeps the same
+protocol (and its `#GL` prefix) so that its own flasher and configurator,
+planned for Will's GitHub page, can use it. One command per line, JSON after
 `#GL `, one reply line per command after `#GL> `:
 
 ```
@@ -654,8 +672,11 @@ it allocates its buffers only in tester mode. The API is in `web_tester.c`.
 Pin notes:
 
 - ESP32-S3: avoid GPIO26–32 (flash), and GPIO33–37 on octal-PSRAM modules.
-- Original ESP32: GPIO6–11 are flash, GPIO34–39 are input-only,
-  GPIO2/12/15 are boot straps, and WROVER modules use GPIO16/17 for PSRAM.
+- Original ESP32: GPIO6–11 are flash on WROOM / WROVER modules, GPIO34–39
+  are input-only, GPIO0/2/5/12/15 are boot straps, and WROVER modules use
+  GPIO16/17 for PSRAM. The ESP32-PICO-D4 is different: its embedded flash
+  uses GPIO 6, 7, 8, 11, 16 and 17, so GPIO 9 and 10 are free but 16 and 17
+  are not, and GPIO12 must be low at power-on (3.3 V flash).
 
 Single-core chips work. `BOARD_CORE_DMX` puts the DMX tasks on core 0 there.
 
@@ -690,7 +711,7 @@ and the core logic:
 | `test_dmx_handler.c` | `dmx_handler.c` with a fake driver: RDM discovery with lost replies and pulled cables, the list limit, the raw relay, ACK_TIMER, setting addresses (ACK_TIMER, broadcast), stopping a slow task, saving, the install core, the output task's stop output and delta output |
 | `test_rdm_bridge.c` | the RDM over Art-Net queue: bursts, a full queue, old requests, GET retries and what is never retried |
 | `test_eth_watch.c` | when a deaf W5500 is set up again: traffic, no link, the back-off, recovery, clock wrap |
-| `test_fwtag.c` | finding the board marker in a firmware upload: in one piece, split across every chunk boundary, false starts, bad IDs |
+| `test_fwtag.c` | finding the board marker in a firmware upload: in one piece, split across every chunk boundary, false starts, bad IDs, a Ghostlight image |
 
 You need `make` and a C compiler (clang or gcc):
 
@@ -745,8 +766,8 @@ on Ubuntu with clang. If a fuzzer crashes, the crashing inputs are uploaded
 as an artifact.
 
 `.github/workflows/build.yml` builds every
-board, plus `esp-node-2rdm-minimal` and `esp32-devkitc-minimal` (every
-feature off), in the `espressif/idf:v5.2.6` container. It runs `tools/build.sh` exactly as
+board, plus `relay8-pico-minimal`, `esp-node-2rdm-minimal` and
+`esp32-devkitc-minimal` (every feature off), in the `espressif/idf:v5.2.6` container. It runs `tools/build.sh` exactly as
 above. ESP-IDF's own size check fails a build when the app no longer fits its
 partition. The binaries, `flasher_args.json` and the `sdkconfig` of each build
 are uploaded as artifacts.
@@ -757,32 +778,34 @@ are uploaded as artifacts.
 a tag that starts with `v`.
 
 1. Set the version in `CMakeLists.txt`, for example
-   `set(PROJECT_VER "1.1.0")`, and commit it. The web UI and ArtPollReply
+   `set(PROJECT_VER "0.2.0")`, and commit it. The web UI and ArtPollReply
    show this version, so the workflow refuses a tag that doesn't match it.
 2. Tag that commit and push the tag:
 
    ```bash
-   git tag -a v1.1.0 -m "Firmware 1.1.0"
-   git push origin v1.1.0
+   git tag -a v0.2.0 -m "Firmware 0.2.0"
+   git push origin v0.2.0
    ```
 
-   A tag with a `-` in it, such as `v1.1.0-rc1`, becomes a pre-release
-   (with `PROJECT_VER "1.1.0-rc1"`).
+   A tag with a `-` in it, such as `v0.2.0-rc1`, becomes a pre-release
+   (with `PROJECT_VER "0.2.0-rc1"`).
 
 For every folder under `boards/`, the workflow builds the board with
 `tools/build.sh <board>` in ESP-IDF v5.2.6 and makes two files:
 
 | File | What it is |
 |---|---|
-| `ghostlight-node-<board>-<version>-full.bin` | bootloader, partition table, OTA data and app merged into one image, to flash at 0x0. Used for a first install. |
-| `ghostlight-node-<board>-<version>-ota.bin` | the app alone. Upload it in the web UI under Firmware Update. Settings are kept. |
+| `ghost-relay-<board>-<version>-full.bin` | bootloader, partition table, OTA data and app merged into one image, to flash at 0x0. Used for a first install. |
+| `ghost-relay-<board>-<version>-ota.bin` | the app alone. Upload it in the web UI under Firmware Update. Settings are kept. |
 
 It then creates a GitHub Release for the tag with all these files, a
 `SHA256SUMS.txt`, and `flasher.json` (written by
 `tools/ci/release.py flasher`): the version and, for each board, its chip
 family (from `CONFIG_IDF_TARGET`), its description and its file names.
 
-The browser flasher is not in this repository. It is
+Ghost Relay has no browser flasher yet. One is planned for Will's GitHub
+page, next to Ghostlight's. What follows is how Ghostlight's works, which
+Ghost Relay's is expected to follow. Ghostlight's flasher is
 [defeatedwarrior.github.io/flasher.html](https://defeatedwarrior.github.io/flasher.html),
 in the [DefeatedWarrior.github.io](https://github.com/DefeatedWarrior/DefeatedWarrior.github.io)
 repository. A workflow there (`.github/workflows/ghostlight-firmware.yml`)

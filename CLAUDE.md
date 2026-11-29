@@ -1,0 +1,90 @@
+# Ghost Relay: working rules for Claude Code
+
+Ghost Relay is ESP32 firmware for relay units that follow wired DMX/RDM,
+Art-Net and sACN (1 to 16 relays, classic ESP32 and ESP32-S3, set up in the
+browser, compiled-in plugins). It started as an unmodified copy of the
+Ghostlight Node firmware 1.2.1 (commit `80ee490c34d7`, first commit here).
+The owner is Will. His brief, [`docs/BRIEF.md`](docs/BRIEF.md) (29 November
+2026), sets the stages, decisions and open questions. When done, Ghost Relay
+goes on Will's GitHub page with a browser flasher and a configurator.
+
+## How to work
+
+1. Work one stage at a time (Stage 0 baseline, 1 Will's 8-relay unit, 2 any
+   board set up in the web page, 3 Ethernet / expanders / ready-made boards,
+   4 plugins and sensor nodes). At the end of each stage, report and **wait for
+   Will's go-ahead** before starting the next.
+2. Ask Will when unsure and the answer changes behaviour, wiring or scope.
+   Offer a recommended default with each question.
+3. Pin numbers and behaviour in the brief come from design work and web
+   research. Nothing for the relay unit has been built or tested. Check them
+   against datasheets and code, and tell Will when something is wrong.
+4. Never report anything as working on hardware unless it ran on hardware.
+   Say what was compiled, what was host-tested and what still needs the bench.
+   Give Will bench checklists with expected results.
+5. Warnings fail the build. Keep it that way (firmware: `CMakeLists.txt` adds
+   `-Werror` for `main/` and `components/`; host tests: `-Werror`).
+6. Measure image size, IRAM and free memory at every stage and add a row to
+   `docs/SIZES.md`. The first target has no PSRAM and memory is tight.
+7. Use the name Ghost Relay everywhere a user or a controller can see one.
+   Keep `LICENSE` (with the original "Copyright (c) 2025 ThinhCNTT22" line)
+   and `components/esp_dmx/LICENSE`, and the credit in `README.md`.
+
+## Commands
+
+ESP-IDF **v5.2.6** lives in `~/esp/esp-idf` (`tools/idf_env.sh` loads it;
+`tools/build.sh` does so by itself).
+
+```bash
+make -C tests/host test                         # host unit tests + fuzz seeds (ASan, UBSan)
+make -C tests/host fuzz-run FUZZ_TIME=60        # each fuzzer 60 s (Homebrew LLVM)
+tools/build.sh list                             # boards
+tools/build.sh relay8-pico                      # build one board (build-relay8-pico/)
+tools/build.sh relay8-pico size                 # image size, DRAM, IRAM
+tools/build.sh all                              # every board
+BUILD_DIR=build-relay8-pico-minimal EXTRA_DEFAULTS=tools/ci/minimal.defaults \
+    tools/build.sh relay8-pico                  # every feature switch off
+BOARD=relay8-pico tools/check_compile.sh        # quick compile check (Arduino-ESP32 toolchain)
+python3 tools/gen_web_files.py                  # after any edit in components/web_server/web_ui/
+python3 tools/ui_mock.py                        # web UI against a fake node, http://localhost:8090/
+```
+
+After editing a `sdkconfig.defaults`, delete `build-<board>/sdkconfig` so the
+change takes effect. CI (`.github/workflows/`) builds every board plus the
+`*-minimal` builds, and runs the host tests and fuzzers.
+
+## Conventions (from Ghostlight; `docs/DEVELOPING.md` is authoritative)
+
+- Feature switches are `CONFIG_NODE_<X>` in `main/Kconfig.projbuild`.
+  Components are always compiled; call sites are wrapped in `#if` (never
+  `#ifdef`); stored settings that need the feature are mapped in
+  `config_sanitize()`; add `# CONFIG_NODE_<X> is not set` to
+  `tools/ci/minimal.defaults`.
+- Callbacks from network and DMX tasks only read the routing table and set
+  event bits; slow or stateful work runs on the main task.
+- Host tests compile the components unchanged against `tests/host/stubs/`.
+  No `#ifdef TEST` or stubs inside `components/` or `main/`.
+- `components/esp_dmx` is vendored with local fixes marked `WIFIDMX`. Never
+  replace it with upstream.
+- The other planning documents under `docs/` (and `docs/history/`,
+  `docs/modules/`) are Ghostlight's and out of date.
+
+## Traps to remember
+
+- Board `relay8-pico` (ESP32-PICO-KIT V4.1, no PSRAM): the PICO-D4's flash
+  uses GPIO 6, 7, 8, 11, 16, 17. GPIO 9 and 10 (relays 1 and 2) are free but
+  are UART1's IO_MUX pins. GPIO5 (relay 3) is a strap. GPIO12 must be low at
+  boot. GPIO33 (status LED) is also the 32 kHz crystal pin.
+- `relay8-pico`'s DMX in and out are wired in parallel (passive thru): that
+  port must never send DMX frames (only disabled, DMX input, RDM responder).
+  Until Stage 1 enforces this, its image must not run on a DMX line.
+- Ghostlight ports default to DMX output (`port_defaults()`); relays have no
+  destination of their own yet (`main/app_routing.c`), and the merge engine,
+  `ARTNET_NODE_PORTS` and sACN group joins are sized to DMX ports only.
+- The host test suite is written for a 2-port board (`tests/host/stubs/sdkconfig.h`).
+  Run as 1 port, `test_artnet`, `test_config` and `test_merge` fail only
+  where the tests use port 2.
+- RDM UID manufacturer ID `0x7ff0` and Art-Net `EstaMan` `0x7FF0` are ESTA's
+  prototype range; a product needs Will's own ESTA ID.
+- The USB setup protocol keeps Ghostlight's `#GL` prefix so a browser flasher
+  and configurator on Will's GitHub page can use it.

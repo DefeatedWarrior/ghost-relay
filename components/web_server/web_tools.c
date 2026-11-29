@@ -151,7 +151,7 @@ static esp_err_t log_download(httpd_req_t *req)
         web_send_error(req, 500, "Out of memory");
         return ESP_OK;
     }
-    attachment(req, "text/plain; charset=utf-8", "esp-node-log.txt");
+    attachment(req, "text/plain; charset=utf-8", "ghost-relay-log.txt");
     uint32_t pos = 0;
     for (;;) {
         size_t n = diag_log_read(&pos, buf, DOWNLOAD_CHUNK, NULL);
@@ -223,7 +223,7 @@ static esp_err_t crash_download(httpd_req_t *req)
         web_send_error(req, 500, "Out of memory");
         return ESP_OK;
     }
-    attachment(req, "application/octet-stream", "esp-node-coredump.bin");
+    attachment(req, "application/octet-stream", "ghost-relay-coredump.bin");
     for (uint32_t off = 0; off < c.size;) {
         size_t n = c.size - off > DOWNLOAD_CHUNK ? DOWNLOAD_CHUNK : c.size - off;
         if (diag_crash_read(off, buf, n) != ESP_OK) break;

@@ -177,7 +177,7 @@ static esp_err_t install_driver(port_t *p)
 {
     dmx_config_t config = DMX_CONFIG_DEFAULT;
     config.product_category = RDM_PRODUCT_CATEGORY_DATA;
-    config.software_version_label = "ESP-NODE-2RDM";
+    config.software_version_label = "Ghost Relay";
 
     /* A personality is needed for RDM responder mode (DMX_START_ADDRESS etc.) */
     dmx_personality_t personalities[] = {

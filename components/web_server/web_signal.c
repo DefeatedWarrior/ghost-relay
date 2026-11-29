@@ -300,7 +300,7 @@ static esp_err_t not_found(httpd_req_t *req, httpd_err_code_t err)
             httpd_resp_set_hdr(req, "Cache-Control", "no-store");
             httpd_resp_set_type(req, "text/html");
             char body[96];
-            snprintf(body, sizeof(body), "<a href=\"%s\">Ghostlight Node setup</a>", location);
+            snprintf(body, sizeof(body), "<a href=\"%s\">Ghost Relay setup</a>", location);
             httpd_resp_sendstr(req, body);
             return ESP_OK;
         }

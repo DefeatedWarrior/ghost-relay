@@ -79,7 +79,7 @@ def default_port(n):
 def default_config():
     c = {
         'network': {
-            'mode': 0, 'ap_always': False, 'ap_ssid': 'ESP-NODE-1A2B', 'ap_open': False, 'ap_channel': 6, 'ap_captive': True,
+            'mode': 0, 'ap_always': False, 'ap_ssid': 'GhostRelay-1A2B', 'ap_open': False, 'ap_channel': 6, 'ap_captive': True,
             'wifi_profiles': [
                 {'ssid': 'Theatre-Tech', 'priority': 0, 'use_static_ip': False, 'static_ip': '', 'netmask': '255.255.255.0', 'gateway': '', 'has_password': True},
                 {'ssid': 'Home', 'priority': 1, 'use_static_ip': True, 'static_ip': '192.168.1.60', 'netmask': '255.255.255.0', 'gateway': '192.168.1.1', 'has_password': True},
@@ -156,7 +156,7 @@ def boot():
         S['frames_sent'] = [0] * NP
         S['tester_levels'] = [bytearray(512) for _ in range(NP)]
         S['log'] = ''
-    log('I', 'main', 'ESP-NODE mock starting')
+    log('I', 'main', 'Ghost Relay mock starting')
     log('I', 'main', 'DMX tester mode: web UI only' if S['tester'] else 'Art-Net / sACN node')
     log('W', 'net', 'Ethernet: no cable' if FEAT['ethernet'] else 'Ethernet not built in')
     log('I', 'net', 'Wi-Fi: connected to Theatre-Tech, 192.168.1.47')
@@ -397,15 +397,16 @@ def finish_selftest():
 
 def system_info():
     up = int(time.time() - BOOT)
-    board = 'Ghostlight Node rev1'
-    chip = 'ESP32-S3'
+    # The mock's defaults (2 ports, Ethernet) match the ESP32 DevKitC build
+    board = 'ESP32 DevKitC'
+    chip = 'ESP32'
     return {
-        'firmware_version': '2.1.0-mock', 'build_date': 'Nov 21 2026', 'build_time': '22:00:00',
+        'firmware_version': '0.1.0-mock', 'build_date': 'Nov 21 2026', 'build_time': '22:00:00',
         'board': board, 'chip': chip, 'hardware': f'{board} ({chip})', 'ports': NP,
         'idf_version': 'v5.2.6', 'partition': 'ota_0', 'free_heap': 182344 - random.randint(0, 3000),
         'min_free_heap': 150112, 'uptime_sec': up, 'features': FEAT,
         'tester': {'available': FEAT['tester'], 'enabled': S['tester'], 'next_boot': bool(S['config']['tester']['enabled'])},
-        'board_id': 'ghostlight-rev1',
+        'board_id': 'esp32-devkitc',
         **({'settings_notice': S['notice']} if S['notice'] else {}),
         **({'safe_mode': S['safe']} if S['safe'] else {}),
     }
@@ -959,7 +960,7 @@ class H(SimpleHTTPRequestHandler):
             text = S['log']
             return {'pos': len(text), 'text': text[pos:] if pos <= len(text) else text, 'truncated': False, 'capacity': 16384}
         if p == '/api/diag/log.txt':
-            return ('text/plain', S['log'].encode(), 'esp-node-log.txt')
+            return ('text/plain', S['log'].encode(), 'ghost-relay-log.txt')
         if p == '/api/diag/crash':
             r = {'reset_reason': 'Power on', 'reset_was_crash': False, 'present': S['crash']}
             if S['crash']:
@@ -967,7 +968,7 @@ class H(SimpleHTTPRequestHandler):
                          backtrace_corrupted=False, same_firmware=False, size=65536)
             return r
         if p == '/api/diag/crash.bin':
-            return ('application/octet-stream', b'\0' * 64, 'esp-node-coredump.bin')
+            return ('application/octet-stream', b'\0' * 64, 'ghost-relay-coredump.bin')
         if p == '/api/diag/crash/clear':
             S['crash'] = False
             return {'status': 'ok'}

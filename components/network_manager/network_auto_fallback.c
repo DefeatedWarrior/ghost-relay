@@ -157,7 +157,7 @@ static ip_config_t eth_ip_config(const settings_t *t)
     return ic;
 }
 
-/* Ethernet is only ever wanted when it is built in (menuconfig: ESP-NODE >
+/* Ethernet is only ever wanted when it is built in (menuconfig: Ghost Relay >
  * Features > Wired Ethernet); without it "automatic" is Wi-Fi, else own AP */
 #if CONFIG_NODE_ETHERNET
 #define ETH_BUILT_IN true

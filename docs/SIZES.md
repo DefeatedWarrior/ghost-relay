@@ -1,0 +1,55 @@
+# Image size and memory per stage
+
+Measured at every stage (CLAUDE.md, rule 6). The figures come from
+`tools/build.sh <board> size` (ESP-IDF v5.2.6, `esp_idf_size`) on a clean
+build. "Static" memory is what the image reserves at link time. Free heap at
+run time is lower and has to be measured on the hardware: `relay8-pico` has
+no PSRAM, and Ghostlight's figures show a low-water mark of about 17 KB under
+load even on a board with PSRAM.
+
+- **App slot**: the smaller OTA app partition. 4 MB boards
+  (`partitions_4mb.csv`) have two 1.75 MB slots.
+- **Static DRAM / IRAM** (classic ESP32): `.data` + `.bss`, and IRAM code. The
+  classic ESP32's IRAM is the tight one: Stage 3 adds the LAN8720 driver next
+  to the W5500.
+- **D/IRAM** (ESP32-S3): data and IRAM code share one region.
+
+No run-time figures yet: nothing has run on relay hardware.
+
+## Stage 0, after the rename and `relay8-pico` (29 November 2026)
+
+Ghost Relay 0.1.0. Compiled only. No compiler warnings in any build (now
+with `-Werror` on this repository's components). `make -C tests/host test`
+passed 332 tests in 14 suites. Each fuzzer ran 60 s with no crash
+(`fuzz_artnet` 19.3 M runs, `fuzz_sacn` 20.9 M, `fuzz_config` 59 k, on a
+machine busy with builds).
+
+| Build | App image | App slot | Slot free | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|---|---|
+| `relay8-pico` | 1,207,936 B | 1,835,008 B | 627,072 B (34%) | 77,972 B used, 102,764 B left (43.1%) | 108,338 B used, 22,734 B left (82.7%) |
+| `relay8-pico-minimal` | 1,129,712 B | 1,835,008 B | 705,296 B (38%) | 69,044 B used, 111,692 B left (38.2%) | 104,830 B used, 26,242 B left (80.0%) |
+| `esp32-devkitc` | 1,264,208 B | 1,835,008 B | 570,800 B (31%) | 91,372 B used, 89,364 B left (50.6%) | 114,806 B used, 16,266 B left (87.6%) |
+| `esp32-devkitc-minimal` | 1,136,128 B | 1,835,008 B | 698,880 B (38%) | 81,636 B used, 99,100 B left (45.2%) | 104,830 B used, 26,242 B left (80.0%) |
+| `esp32s3-devkitc` | 1,210,448 B | 1,703,936 B | 493,488 B (29%) | 175,731 B used, 170,125 B left (50.8%) | n/a (S3 D/IRAM shared) |
+| `esp-node-2rdm` | 1,271,056 B | 3,145,728 B | 1,874,672 B (60%) | 192,419 B used, 153,437 B left (55.6%) | n/a (S3 D/IRAM shared) |
+| `ghostlight-rev1` | 1,260,944 B | 1,703,936 B | 442,992 B (26%) | 182,607 B used, 163,249 B left (52.8%) | n/a (S3 D/IRAM shared) |
+| `esp-node-2rdm-minimal` | 1,139,840 B | 3,145,728 B | 2,005,888 B (64%) | 171,079 B used, 174,777 B left (49.5%) | n/a (S3 D/IRAM shared) |
+
+`relay8-pico` takes 13 KB less static DRAM and 6.5 KB less IRAM than
+`esp32-devkitc`: it has one DMX port instead of two and no W5500 driver.
+
+## Baseline: Ghostlight 1.2.1, unmodified (29 November 2026)
+
+Commit `80ee490c34d7`, before any change. All six CI builds passed with no
+compiler warnings, and `make -C tests/host test` passed 331 tests in 14
+suites. Each fuzzer ran 60 s with no crash (`fuzz_artnet` 36.2 M runs,
+`fuzz_sacn` 25.7 M, `fuzz_config` 111 k).
+
+| Build | App image | App slot | Slot free | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|---|---|
+| `esp-node-2rdm` | 1,271,040 B | 3,145,728 B | 1,874,688 B (60%) | 192,419 B used, 153,437 B left (55.6%) | n/a (S3 D/IRAM shared) |
+| `ghostlight-rev1` | 1,260,944 B | 1,703,936 B | 442,992 B (26%) | 182,607 B used, 163,249 B left (52.8%) | n/a (S3 D/IRAM shared) |
+| `esp32-devkitc` | 1,264,240 B | 1,835,008 B | 570,768 B (31%) | 91,372 B used, 89,364 B left (50.6%) | 114,806 B used, 16,266 B left (87.6%) |
+| `esp32s3-devkitc` | 1,210,448 B | 1,703,936 B | 493,488 B (29%) | 175,731 B used, 170,125 B left (50.8%) | n/a (S3 D/IRAM shared) |
+| `esp-node-2rdm-minimal` | 1,139,824 B | 3,145,728 B | 2,005,904 B (64%) | 171,079 B used, 174,777 B left (49.5%) | n/a (S3 D/IRAM shared) |
+| `esp32-devkitc-minimal` | 1,136,144 B | 1,835,008 B | 698,864 B (38%) | 81,636 B used, 99,100 B left (45.2%) | 104,830 B used, 26,242 B left (80.0%) |

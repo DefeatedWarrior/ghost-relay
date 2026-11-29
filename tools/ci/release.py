@@ -7,15 +7,15 @@
 
     tools/ci/release.py images --board B --build-dir build-B --out dist --version V
         Makes the two release files for one built board:
-          dist/ghostlight-node-B-V-full.bin  everything merged, flash at 0x0
-          dist/ghostlight-node-B-V-ota.bin   the app alone, for the web UI's
-                                             firmware upload
+          dist/ghost-relay-B-V-full.bin  everything merged, flash at 0x0
+          dist/ghost-relay-B-V-ota.bin   the app alone, for the web UI's
+                                         firmware upload
         Uses build-B/flasher_args.json and esptool's merge_bin.
 
     tools/ci/release.py flasher --dist dist --version V
-        Writes dist/flasher.json, the index the browser flasher on
-        https://defeatedwarrior.github.io/flasher.html reads to put this
-        release on the page:
+        Writes dist/flasher.json, the index a browser flasher reads to put
+        this release on its page (Ghost Relay's is planned for Will's GitHub
+        page, like Ghostlight's flasher there):
           {"version": V, "boards": [{"board", "chip_family", "description",
                                      "full", "ota"}, ...]}
         Fails if a file it lists is not in dist/.
@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-PREFIX = "ghostlight-node"
+PREFIX = "ghost-relay"
 
 # CONFIG_IDF_TARGET -> ESP Web Tools chipFamily
 CHIP_FAMILIES = {
@@ -56,7 +56,7 @@ def read_board(board):
     """Target, chip family and description of boards/<board>/sdkconfig.defaults.
 
     The description is the first comment line of that file, for example
-    "Ghostlight Node rev1: ESP32-S3-WROOM-1-N8 (8 MB quad flash, no PSRAM)".
+    "relay8-pico: Will's 8-relay unit, ESP32-PICO-KIT V4.1 (...)".
     """
     path = os.path.join(ROOT, "boards", board, "sdkconfig.defaults")
     target = None

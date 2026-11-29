@@ -1,5 +1,5 @@
 /**
- * ESP-NODE web UI: one page, no libraries.
+ * Ghost Relay web UI: one page, no libraries.
  *
  * Node mode:   Overview, Ports, Network, RDM, Scenes, Tools, System.
  * Tester mode: Tester (per port: send / receive / RDM, plus the cable test),
@@ -789,8 +789,8 @@ const app = {
         this.config = data;
         if (data.node_info) {
             const n = data.node_info;
-            setText('brandName', n.short_name || 'ESP-NODE');
-            document.title = (n.short_name || 'ESP-NODE') + (this.tester ? ' · DMX tester' : '');
+            setText('brandName', n.short_name || 'Ghost Relay');
+            document.title = (n.short_name || 'Ghost Relay') + (this.tester ? ' · DMX tester' : '');
             const f = $('identityForm');
             if (f) {
                 f.elements.short_name.value = n.short_name || '';
@@ -3502,7 +3502,7 @@ const app = {
     async downloadBackup() {
         try {
             const cfg = await this.api('/api/config');
-            const name = (cfg.node_info && cfg.node_info.short_name) || 'esp-node';
+            const name = (cfg.node_info && cfg.node_info.short_name) || 'ghost-relay';
             cfg._backup = {
                 format: 1,
                 created: new Date().toISOString(),
@@ -3625,7 +3625,7 @@ const app = {
         if ($('logFollow').checked || atEnd) v.scrollTop = v.scrollHeight;
     },
 
-    downloadLog() { this.download('/api/diag/log.txt', 'esp-node-log.txt'); },
+    downloadLog() { this.download('/api/diag/log.txt', 'ghost-relay-log.txt'); },
 
     async loadHealth() {
         const body = $('healthBody');
@@ -3668,7 +3668,7 @@ const app = {
                 <h3>Backtrace${r.backtrace_corrupted ? ' (incomplete)' : ''}</h3>
                 <div class="mono" style="word-break:break-all">${esc(bt) || '--'}</div>
                 <p class="help section">${r.same_firmware ? 'Recorded by the firmware running now.' : 'Recorded by different firmware than is running now: decode it with that build.'}
-                    Decode it on the build computer with <code>idf.py coredump-info -c esp-node-coredump.bin</code>.</p>
+                    Decode it on the build computer with <code>idf.py coredump-info -c ghost-relay-coredump.bin</code>.</p>
                 <div class="btn-row">
                     <button type="button" class="btn sm primary" onclick="app.downloadCrash()">Download core dump (${this.formatBytes(r.size)})</button>
                     <button type="button" class="btn sm danger" onclick="app.clearCrash()">Delete</button>
@@ -3678,7 +3678,7 @@ const app = {
         }
     },
 
-    downloadCrash() { this.download('/api/diag/crash.bin', 'esp-node-coredump.bin'); },
+    downloadCrash() { this.download('/api/diag/crash.bin', 'ghost-relay-coredump.bin'); },
 
     async clearCrash() {
         if (!confirm('Delete the stored crash report?')) return;

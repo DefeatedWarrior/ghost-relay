@@ -1272,7 +1272,7 @@ static esp_err_t api_system_info_handler(httpd_req_t *req)
     cJSON_AddStringToObject(json, "board_id", BOARD_ID);
     cJSON_AddStringToObject(json, "chip", WEB_CHIP_NAME);
     cJSON_AddNumberToObject(json, "ports", CONFIG_DMX_PORTS);
-    /* What this firmware was built with (menuconfig: ESP-NODE > Features);
+    /* What this firmware was built with (menuconfig: Ghost Relay > Features);
      * the web UI hides what is missing */
     cJSON *feat = cJSON_AddObjectToObject(json, "features");
     if (feat) {
@@ -1402,7 +1402,6 @@ static esp_err_t api_system_factory_reset_handler(httpd_req_t *req)
  */
 /* The board this image is for, found by uploads of later images (fw_tag.h).
  * The scanner is given this array as its pattern, so the marker exists once. */
-#define FW_TAG_PREFIX "\x01GLBOARD\x02"
 __attribute__((used)) static const char k_board_tag[] = FW_TAG_PREFIX BOARD_ID "\x03";
 
 static esp_err_t api_system_ota_handler(httpd_req_t *req)
@@ -1514,7 +1513,7 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
             send_error_response(req, 400, msg);
         } else if (refuse) {
             send_error_response(req, 400, "This file does not say which board it is for (older firmware, "
-                                "or not Ghostlight Node firmware). Nothing was changed: install it over "
+                                "or not Ghost Relay firmware). Nothing was changed: install it over "
                                 "USB with the flasher instead.");
         } else {
             send_error_response(req, 400, "OTA upload failed (not a valid firmware .bin or connection lost)");
@@ -2852,7 +2851,7 @@ static void send_auth_error(httpd_req_t *req, auth_result_t r)
         break;
     default:
         httpd_resp_set_status(req, "401 Unauthorized");
-        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"ESP-NODE\", charset=\"UTF-8\"");
+        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Ghost Relay\", charset=\"UTF-8\"");
         httpd_resp_sendstr(req, "{\"error\":\"unauthorized\",\"message\":\"Sign in required\"}");
         break;
     }

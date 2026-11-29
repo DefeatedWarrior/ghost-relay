@@ -1,5 +1,5 @@
 /**
- * ESP-NODE-2RDM — Art-Net 4 / sACN (E1.31) to 2x DMX512/RDM node
+ * Ghost Relay — Art-Net 4 / sACN (E1.31) / DMX512 / RDM node (based on Ghostlight)
  *
  * Data path (output ports):
  *   Art-Net rx / sACN rx  ->  merge engine (per port)  ->  DMX output task

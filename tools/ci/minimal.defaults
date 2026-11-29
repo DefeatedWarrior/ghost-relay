@@ -1,4 +1,4 @@
-# Every optional feature off (main/Kconfig.projbuild, menu "ESP-NODE" ->
+# Every optional feature off (main/Kconfig.projbuild, menu "Ghost Relay" ->
 # "Features"). CI builds this on top of a board's defaults so code behind
 # each switch keeps compiling both ways:
 #   BUILD_DIR=build-minimal EXTRA_DEFAULTS=tools/ci/minimal.defaults \

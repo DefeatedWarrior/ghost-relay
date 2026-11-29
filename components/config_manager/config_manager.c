@@ -112,8 +112,8 @@ static void default_names(char *ssid, size_t ssid_size, char *short_name, size_t
 {
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    if (ssid) snprintf(ssid, ssid_size, "ESP-NODE-%02X%02X", mac[4], mac[5]);
-    if (short_name) snprintf(short_name, short_size, "ESP-NODE-%02X%02X", mac[4], mac[5]);
+    if (ssid) snprintf(ssid, ssid_size, "GhostRelay-%02X%02X", mac[4], mac[5]);
+    if (short_name) snprintf(short_name, short_size, "GhostRelay-%02X%02X", mac[4], mac[5]);
 }
 
 static void port_defaults(port_config_t *p, uint16_t artnet, uint16_t sacn)
@@ -184,7 +184,7 @@ static void config_set_defaults_into(config_t *c)
     default_names(c->network.ap_ssid, sizeof(c->network.ap_ssid),
                   c->node_info.short_name, sizeof(c->node_info.short_name));
     copy_str(c->node_info.long_name, sizeof(c->node_info.long_name),
-             "ESP-NODE-2RDM Art-Net/sACN to DMX512/RDM Node");
+             "Ghost Relay DMX/Art-Net/sACN relay node");
     c->node_info.sacn_priority = 100;
     c->node_info.allow_ip_prog = true;
 
@@ -342,7 +342,7 @@ static bool sanitize_port(port_config_t *p, uint16_t def_artnet, uint16_t def_sa
     CLAMP_FIELD(p->loss_behavior, LOSS_AS_NODE, LOSS_LAST, LOSS_AS_NODE);
 
     /* Settings for features this firmware was built without (menuconfig:
-     * ESP-NODE > Features) fall back to what the node can do */
+     * Ghost Relay > Features) fall back to what the node can do */
 #if !CONFIG_NODE_RDM
     if (p->mode == DMX_MODE_RDM_MASTER)    { p->mode = DMX_MODE_OUTPUT; changed = true; }
     if (p->mode == DMX_MODE_RDM_RESPONDER) { p->mode = DMX_MODE_INPUT;  changed = true; }

@@ -2,7 +2,7 @@
  * Board check for firmware uploads.
  *
  * Every image carries a marker naming the board it was built for:
- * "\x01GLBOARD\x02" + BOARD_ID + "\x03" (web_server.c). An upload is scanned
+ * FW_TAG_PREFIX + BOARD_ID + "\x03" (web_server.c). An upload is scanned
  * for it as it streams in, so another board's firmware, which would run with
  * the wrong pins, is refused before it is installed. The control bytes make
  * an accidental match practically impossible, and the marker exists once
@@ -11,6 +11,12 @@
  */
 #pragma once
 
+/* Ghost Relay's marker. Ghostlight images carry "\x01GLBOARD\x02" instead,
+ * so neither firmware accepts the other's image over the web. Only use it
+ * in sizeof() and in the one k_board_tag initialiser: every other copy of
+ * the string in the image would be a second marker. */
+#define FW_TAG_PREFIX "\x01GRBOARD\x02"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,7 +24,7 @@
 #define FW_TAG_ID_MAX 32
 
 typedef struct {
-    const char *prefix;      /* "\x01GLBOARD\x02" */
+    const char *prefix;      /* FW_TAG_PREFIX */
     size_t prefix_len;
     size_t matched;          /* prefix bytes matched so far */
     size_t id_len;

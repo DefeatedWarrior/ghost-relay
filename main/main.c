@@ -1,5 +1,5 @@
 /**
- * ESP-NODE — Art-Net 4 / sACN (E1.31) to DMX512/RDM node: start-up and the
+ * Ghost Relay — DMX / Art-Net 4 / sACN (E1.31) relay node: start-up and the
  * main task. See app.h for how the application is split across main/.
  *
  * Configuration changes from the web UI or Art-Net ArtAddress are applied
@@ -64,7 +64,7 @@ static void make_hostname(const char *name, char *out, size_t size)
     while (j > 0 && out[j - 1] == '-') j--;
     out[j] = '\0';
     if (j == 0) {
-        snprintf(out, size, "esp-node");
+        snprintf(out, size, "ghost-relay");
     }
 }
 
@@ -159,7 +159,7 @@ void app_main(void)
     diag_init();   /* first: keeps the log for the web UI, notes the reset reason */
     app_boot_guard_begin();   /* after diag_init: needs the reset reason */
     const esp_app_desc_t *app = esp_app_get_description();
-    ESP_LOGI(TAG, "ESP-NODE-2RDM firmware %s (%s %s), ESP-IDF %s, board %s",
+    ESP_LOGI(TAG, "Ghost Relay firmware %s (%s %s), ESP-IDF %s, board %s",
              app->version, app->date, app->time, esp_get_idf_version(), BOARD_NAME);
 
     esp_err_t ret = nvs_flash_init();

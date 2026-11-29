@@ -11,16 +11,17 @@
 # Usage:  tools/check_compile.sh [file.c ...]     (default: all sources)
 # Env:    ARDUINO_ESP32=~/Library/Arduino15/packages/esp32/tools
 #         BOARD=<board>           a folder under boards/ (default: esp-node-2rdm).
-#                                 ghostlight-rev1 and esp32-devkitc are checked
-#                                 without PSRAM, esp32-devkitc with the ESP32's
-#                                 own headers and compiler.
+#                                 ghostlight-rev1, esp32-devkitc and relay8-pico
+#                                 are checked without PSRAM, esp32-devkitc and
+#                                 relay8-pico with the ESP32's own headers and
+#                                 compiler.
 #         FEATURES=none           every feature switch off (like tools/ci/minimal.defaults)
 
 BOARD=${BOARD:-esp-node-2rdm}
 case "$BOARD" in
     esp-node-2rdm|esp32s3-devkitc) CHIP=esp32s3 VARIANT=opi_opi PSRAM=1 ;;
     ghostlight-rev1)               CHIP=esp32s3 VARIANT=qio_qspi PSRAM=0 ;;
-    esp32-devkitc)                 CHIP=esp32   VARIANT=qio_qspi PSRAM=0 ;;
+    esp32-devkitc|relay8-pico)     CHIP=esp32   VARIANT=qio_qspi PSRAM=0 ;;
     *) echo "Unknown BOARD '$BOARD' (one of: $(ls "$(dirname "$0")/../boards" | tr '\n' ' '))" >&2
        exit 2 ;;
 esac
@@ -45,7 +46,7 @@ cat > "$CFG/sdkconfig.h" <<CFGEOF
 #define CONFIG_RDM_DEVICE_UID_MAN_ID 0x7ff0
 #define CONFIG_RDM_DEVICE_UID_DEV_ID 0xffffffff
 #define CONFIG_RDM_DISCOVERY_TRANSACTION_SPACING 5800
-#define CONFIG_RDM_MANUFACTURER_LABEL "ESP-NODE-2RDM"
+#define CONFIG_RDM_MANUFACTURER_LABEL "Ghost Relay"
 #undef CONFIG_LWIP_MAX_SOCKETS
 #define CONFIG_LWIP_MAX_SOCKETS 20
 CFGEOF
@@ -54,6 +55,7 @@ CFGEOF
 # main/Kconfig.projbuild: the board and the feature switches
 case "$BOARD" in
     esp32s3-devkitc) echo "#define CONFIG_BOARD_ESP32S3_DEVKITC 1" >> "$CFG/sdkconfig.h" ;;
+    relay8-pico)     echo "#define CONFIG_BOARD_RELAY8_PICO 1" >> "$CFG/sdkconfig.h" ;;
     *)  case "$BOARD" in
             ghostlight-rev1) echo "#define CONFIG_BOARD_GHOSTLIGHT_REV1 1" ;;
             esp32-devkitc)   echo "#define CONFIG_BOARD_ESP32_DEVKITC 1" ;;

@@ -114,7 +114,7 @@ static uint32_t universe_to_mcast(uint16_t universe)
 static void copy_name(char dst[64], const char *src)
 {
     memset(dst, 0, 64);
-    if (!src || !src[0]) src = "ESP-NODE-2RDM";
+    if (!src || !src[0]) src = "Ghost Relay";
     memcpy(dst, src, strnlen(src, 63));
 }
 

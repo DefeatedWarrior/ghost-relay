@@ -4,7 +4,7 @@
 #include <string.h>
 #include "test.h"
 
-static const char PREFIX[] = "\x01GLBOARD\x02";
+static const char PREFIX[] = FW_TAG_PREFIX;
 #define PLEN (sizeof(PREFIX) - 1)
 
 /* An "image": noise with the marker at @p at, fed in @p chunk-byte pieces */
@@ -32,8 +32,8 @@ static bool scan_image(const char *id, size_t at, size_t len, size_t chunk, char
 static void test_found_in_one_piece(void)
 {
     char id[FW_TAG_ID_MAX];
-    CHECK(scan_image("esp-node-2rdm", 5000, 20000, 20000, id));
-    CHECK_STR(id, "esp-node-2rdm");
+    CHECK(scan_image("relay8-pico", 5000, 20000, 20000, id));
+    CHECK_STR(id, "relay8-pico");
 }
 
 static void test_found_across_chunks(void)
@@ -57,7 +57,7 @@ static void test_not_found(void)
 static void test_false_starts(void)
 {
     /* a broken marker, then a real one */
-    const char *s = "xx\x01GLBO\x01GLBOARD\x02\x01GLBOARD\x02\xff\x01GLBOARD\x02" "esp32s3-devkitc\x03";
+    const char *s = "xx\x01GRBO\x01GRBOARD\x02\x01GRBOARD\x02\xff\x01GRBOARD\x02" "esp32s3-devkitc\x03";
     fw_tag_scan_t t;
     fw_tag_scan_init(&t, PREFIX, PLEN);
     CHECK(fw_tag_scan(&t, (const uint8_t *)s, strlen(s)));
@@ -73,7 +73,18 @@ static void test_false_starts(void)
 
     /* an empty ID is not one */
     fw_tag_scan_init(&t, PREFIX, PLEN);
-    CHECK(!fw_tag_scan(&t, (const uint8_t *)"\x01GLBOARD\x02\x03", PLEN + 1));
+    CHECK(!fw_tag_scan(&t, (const uint8_t *)FW_TAG_PREFIX "\x03", PLEN + 1));
+}
+
+/* Ghostlight images carry "\x01GLBOARD\x02": Ghost Relay must not find a
+ * board in them, even one with the same board ID */
+static void test_ghostlight_image_refused(void)
+{
+    const char *s = "noise\x01GLBOARD\x02" "esp32-devkitc\x03" "more noise";
+    fw_tag_scan_t t;
+    fw_tag_scan_init(&t, PREFIX, PLEN);
+    CHECK(!fw_tag_scan(&t, (const uint8_t *)s, strlen(s)));
+    CHECK(strcmp(FW_TAG_PREFIX, "\x01GLBOARD\x02") != 0);
 }
 
 int main(void)
@@ -82,5 +93,6 @@ int main(void)
     RUN(test_found_across_chunks);
     RUN(test_not_found);
     RUN(test_false_starts);
+    RUN(test_ghostlight_image_refused);
     return test_summary();
 }

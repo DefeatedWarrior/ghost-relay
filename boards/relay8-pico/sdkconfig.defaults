@@ -1,0 +1,18 @@
+# relay8-pico: Will's 8-relay unit, ESP32-PICO-KIT V4.1 (ESP32-PICO-D4, 4 MB flash, no PSRAM), 1 DMX port, Wi-Fi only
+# (applied on top of the top-level sdkconfig.defaults by tools/build.sh)
+# Pin map: components/board/include/boards/relay8_pico.h
+CONFIG_IDF_TARGET="esp32"
+CONFIG_BOARD_RELAY8_PICO=y
+
+# The PICO-D4's embedded flash. DIO keeps the flash to two data lines; the
+# first bench test checks that relays on GPIO 9 and 10 leave it alone.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
+
+# Full speed: one core runs Wi-Fi and the network side, the other DMX
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Console on UART0 (the kit's CP2102N, GPIO1 / GPIO3); DMX uses UART1
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y

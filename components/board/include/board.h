@@ -3,7 +3,7 @@
  * @brief Hardware description of the board the firmware is built for
  *
  * Everything that depends on the PCB lives in one header per board under
- * boards/, picked by the "ESP-NODE > Board" menuconfig choice. The rest of
+ * boards/, picked by the "Ghost Relay > Board" menuconfig choice. The rest of
  * the firmware only uses the BOARD_* names below, never pin numbers.
  *
  * Adding a board: copy one of the headers in boards/, add it to the choice in
@@ -29,7 +29,9 @@
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
 
-#if CONFIG_BOARD_ESP_NODE_2RDM
+#if CONFIG_BOARD_RELAY8_PICO
+#include "boards/relay8_pico.h"
+#elif CONFIG_BOARD_ESP_NODE_2RDM
 #include "boards/esp_node_2rdm.h"
 #elif CONFIG_BOARD_GHOSTLIGHT_REV1
 #include "boards/ghostlight_rev1.h"
@@ -38,7 +40,7 @@
 #elif CONFIG_BOARD_ESP32S3_DEVKITC
 #include "boards/esp32s3_devkitc.h"
 #else
-#error "No board selected: idf.py menuconfig > ESP-NODE > Board (or use tools/build.sh <board>)"
+#error "No board selected: idf.py menuconfig > Ghost Relay > Board (or use tools/build.sh <board>)"
 #endif
 
 #if BOARD_DMX_PORTS < 1 || BOARD_DMX_PORTS > 4

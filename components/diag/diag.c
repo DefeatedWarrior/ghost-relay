@@ -18,7 +18,7 @@
 
 static const char *TAG = "diag";
 
-/* menuconfig: ESP-NODE > Features > Web log. PSRAM first, then internal RAM
+/* menuconfig: Ghost Relay > Features > Web log. PSRAM first, then internal RAM
  * (at most 8 KB there, the rest of the firmware needs it more). */
 #if CONFIG_NODE_WEB_LOG
 #define LOG_RING_SIZE      (CONFIG_NODE_WEB_LOG_KB * 1024)

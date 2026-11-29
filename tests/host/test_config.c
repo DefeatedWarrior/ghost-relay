@@ -100,7 +100,7 @@ static void test_defaults_are_clean(void)
     CHECK_EQ(cfg->ports[0].sacn_universe, 1);
     CHECK_EQ(cfg->ports[1].universe_primary, 1);
     CHECK_EQ(cfg->ports[1].sacn_universe, 2);
-    CHECK_STR(cfg->network.ap_ssid, "ESP-NODE-CDEF");
+    CHECK_STR(cfg->network.ap_ssid, "GhostRelay-CDEF");
 }
 
 static void test_round_trip_every_field(void)
@@ -1048,8 +1048,8 @@ static void test_sanitize_names_and_passwords(void)
     c.node_info.short_name[0] = '\0';
     snprintf(c.network.ap_password, 64, "1234567");   /* shorter than WPA2 allows */
     CHECK(config_sanitize(&c));
-    CHECK_STR(c.network.ap_ssid, "ESP-NODE-CDEF");
-    CHECK_STR(c.node_info.short_name, "ESP-NODE-CDEF");
+    CHECK_STR(c.network.ap_ssid, "GhostRelay-CDEF");
+    CHECK_STR(c.node_info.short_name, "GhostRelay-CDEF");
     CHECK_STR(c.network.ap_password, CONFIG_DEFAULT_AP_PASSWORD);
     c.network.ap_password[0] = '\0';                  /* open AP is allowed */
     CHECK(!config_sanitize(&c));

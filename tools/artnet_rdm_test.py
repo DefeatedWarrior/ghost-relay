@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Repeatable RDM-over-Art-Net test against a Ghostlight node (or any Art-Net 4 RDM gateway).
+"""Repeatable RDM-over-Art-Net test against a Ghost Relay node (or any Art-Net 4 RDM gateway).
 
     python3 tools/artnet_rdm_test.py 10.0.0.50                    read-only checks, every device found
     python3 tools/artnet_rdm_test.py 10.0.0.50 --universe 3       devices on Port-Address 3
     python3 tools/artnet_rdm_test.py 10.0.0.50 --uid 4a4c:01000000
-    python3 tools/artnet_rdm_test.py 10.0.0.50 --ghostlight      + the checks for a Ghostlight port
+    python3 tools/artnet_rdm_test.py 10.0.0.50 --ghost-relay     + the checks for a Ghost Relay port
                                                                    in RDM responder mode
     python3 tools/artnet_rdm_test.py 10.0.0.50 --write           + label, address and identify
                                                                    changes, each put back after
@@ -15,8 +15,8 @@ command class and parameter, and the answer E1.20 asks for. A burst of requests
 sent without waiting checks that the node queues them rather than dropping them.
 
 Read-only by default: without --write the only SET requests are ones every device
-must refuse (SET DEVICE_INFO), plus, with --ghostlight, values out of range that
-a Ghostlight responder refuses. Nothing changes DMX levels.
+must refuse (SET DEVICE_INFO), plus, with --ghost-relay, values out of range that
+a Ghost Relay (or Ghostlight) responder refuses. Nothing changes DMX levels.
 
 It listens on UDP port 6454, as Art-Net replies go there; close other Art-Net
 software on this computer first. Exit code 0 when every check passed.
@@ -273,8 +273,8 @@ def test_device(node, uid, args, c):
         c.note('%d GET DEVICE_INFO sent at once' % args.burst, n == args.burst,
                '%d answered' % n)
 
-    if args.ghostlight:
-        print('  -- Ghostlight responder')
+    if args.ghost_relay:
+        print('  -- Ghost Relay responder')
         c.check('GET QUEUED_MESSAGE advisory', node.ask(uid, GET, 0x0020, b'\x02'), 'ACK')   # any PID
         c.check('GET PID 0', node.ask(uid, GET, 0x0000), 'NACK UNKNOWN_PID')
         c.check('GET sub-device 5 (none exist)', node.ask(uid, GET, 0x0060, sub=5),
@@ -345,8 +345,8 @@ def main():
     ap.add_argument('--universe', type=int, default=0, help='Art-Net Port-Address of the RDM port (default 0)')
     ap.add_argument('--uid', action='append', default=[], help='test this device (MMMM:DDDDDDDD); '
                     'repeat for several. Default: every device the node lists')
-    ap.add_argument('--ghostlight', action='store_true',
-                    help='also the checks for a Ghostlight port in RDM responder mode')
+    ap.add_argument('--ghost-relay', '--ghostlight', dest='ghost_relay', action='store_true',
+                    help='also the checks for a Ghost Relay port in RDM responder mode')
     ap.add_argument('--write', action='store_true',
                     help='also change the label, address and identify, putting each back')
     ap.add_argument('--repeat', type=int, default=20, help='GET DEVICE_INFO this many times (default 20)')
