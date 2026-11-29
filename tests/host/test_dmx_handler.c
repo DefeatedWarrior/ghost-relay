@@ -116,6 +116,9 @@ bool dmx_driver_delete(dmx_port_t n)
     return true;
 }
 bool dmx_driver_is_installed(dmx_port_t n) { return drv.installed[n]; }
+static uint16_t s_start_address[4] = {1, 1, 1, 1};
+uint16_t dmx_get_start_address(dmx_port_t n) { return s_start_address[n]; }
+bool dmx_set_start_address(dmx_port_t n, uint16_t a) { s_start_address[n] = a; return true; }
 bool dmx_set_pin(dmx_port_t n, int tx, int rx, int en) { (void)n; (void)tx; (void)rx; (void)en; return true; }
 uint32_t dmx_set_break_len(dmx_port_t n, uint32_t v) { (void)n; return v; }
 uint32_t dmx_set_mab_len(dmx_port_t n, uint32_t v) { (void)n; return v; }

@@ -5,7 +5,11 @@ Art-Net and sACN (1 to 16 relays, classic ESP32 and ESP32-S3, set up in the
 browser, compiled-in plugins). It started as an unmodified copy of the
 Ghostlight Node firmware 1.2.1 (commit `80ee490c34d7`, first commit here).
 The owner is Will. His brief, [`docs/BRIEF.md`](docs/BRIEF.md) (29 November
-2026), sets the stages, decisions and open questions. When done, Ghost Relay
+2026), sets the stages, decisions and open questions.
+**[`docs/DESIGN.md`](docs/DESIGN.md) holds every decision since and the
+current design: read it first, and update it in the same commit as the code.**
+Inputs and outputs are modular drivers (Will, 29 November 2026): relays are one
+output driver; analogue outputs and input drivers plug into the same interfaces. When done, Ghost Relay
 goes on Will's GitHub page with a browser flasher and a configurator.
 
 ## How to work
@@ -76,11 +80,15 @@ change takes effect. CI (`.github/workflows/`) builds every board plus the
   are UART1's IO_MUX pins. GPIO5 (relay 3) is a strap. GPIO12 must be low at
   boot. GPIO33 (status LED) is also the 32 kHz crystal pin.
 - `relay8-pico`'s DMX in and out are wired in parallel (passive thru): that
-  port must never send DMX frames (only disabled, DMX input, RDM responder).
-  Until Stage 1 enforces this, its image must not run on a DMX line.
-- Ghostlight ports default to DMX output (`port_defaults()`); relays have no
-  destination of their own yet (`main/app_routing.c`), and the merge engine,
-  `ARTNET_NODE_PORTS` and sACN group joins are sized to DMX ports only.
+  port must never send DMX frames. `BOARD_DMX_MODES` allows only disabled,
+  DMX input and RDM responder; `config_sanitize()`, the DMX driver
+  (`dmx_handler_configure_port`) and the DMX tools all refuse the rest.
+  Keep all three checks.
+- Outputs are off before their pins become outputs, on restart, on a panic
+  (`--wrap=esp_panic_handler`, IRAM only) and during a firmware update. Any
+  new output driver must keep that (`safe`, `panic_safe`).
+- `main/` (output task, LED, power-cycle reset, RDM address sync) is not
+  built by the host tests: those need the bench (`docs/BENCH-STAGE1.md`).
 - The host test suite is written for a 2-port board (`tests/host/stubs/sdkconfig.h`).
   Run as 1 port, `test_artnet`, `test_config` and `test_merge` fail only
   where the tests use port 2.

@@ -279,6 +279,19 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
 .switch input:checked + span::after { transform: translateX(18px); background: var(--accent-ink); }
 
+/* ===== Outputs ======================================================= */
+.out-tile .tile-value { font-size: 18px; }
+.out-tile.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.out-tile.on .tile-value { color: var(--accent); }
+.out-tile.test { border-style: dashed; }
+.out-tile .btn-row { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
+.out-tile input[type=range] { margin-top: 8px; }
+.out-table td { vertical-align: middle; }
+.out-table input[type=number], .out-table select, .out-table input[type=text] { min-width: 64px; padding: 5px 7px; }
+.out-table input[type=text] { min-width: 110px; }
+#outUniverses select { min-width: 150px; }
+.out-table td.muted { color: var(--text-3); }
+
 /* ===== Tables ======================================================== */
 .table-wrap { overflow-x: auto; margin: 0 -4px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -535,6 +548,55 @@ td input[type=number] { width: 78px; min-height: 30px; padding: 4px 8px; }
                 <div id="ovLevels"></div>
                 <div class="lv-legend"><span><i style="background:var(--lv-out)"></i>sent by an output</span><span><i style="background:var(--lv-in)"></i>received by an input</span><span>Faded = no live source</span></div>
             </div>
+        </section>
+
+        <!-- ================= Outputs ================= -->
+        <section class="page" id="page-outputs">
+            <div class="page-head">
+                <div><h1>Outputs</h1><p>What each output is doing, a 30-second test, and what drives it.</p></div>
+                <div class="actions"><button type="button" class="btn" id="outAllOffBtn" onclick="app.outAllOff()">All off for 30 s</button></div>
+            </div>
+            <div class="note bad" id="outNote" hidden></div>
+            <div class="tiles" id="outTiles"></div>
+            <form id="outForm" onsubmit="return app.saveOutputs(event)">
+                <div class="card">
+                    <div class="card-head"><h2>Patch</h2></div>
+                    <div class="fields two">
+                        <div class="field"><label for="outPatchMode">Addresses</label>
+                            <select id="outPatchMode" name="patch_mode" onchange="app.outPatchChanged()">
+                                <option value="consecutive">In a row from a start address</option>
+                                <option value="custom">Set for each output</option></select>
+                            <small class="help">In a row: RDM can move the start address. Set for each output: RDM can't.</small></div>
+                        <div class="field" data-out-consec><label for="outPatchUni">Output universe</label>
+                            <select id="outPatchUni" name="patch_universe" onchange="app.outPatchChanged()"></select></div>
+                        <div class="field" data-out-consec><label for="outPatchStart">Start address</label>
+                            <input id="outPatchStart" type="number" name="patch_start" min="1" max="512" value="1" oninput="app.outPatchChanged()">
+                            <small class="help" id="outFootprint"></small></div>
+                        <div class="field"><label for="outSurge">Switch-on spacing (ms)</label>
+                            <input id="outSurge" type="number" name="surge_ms" min="0" max="10000" value="0">
+                            <small class="help">Outputs told to switch on together go one after another, this far apart, lowest first. Eases inrush current. 0 = together.</small></div>
+                    </div>
+                </div>
+                <div class="card section">
+                    <div class="card-head"><h2>Outputs</h2></div>
+                    <p class="help">A switch turns on when its level reaches "On at" and off when it drops below "Off below" (the gap stops chatter). "Hold" is the shortest time between changes: a change that comes sooner waits, then follows the latest level.</p>
+                    <div class="table-wrap"><table class="out-table">
+                        <thead><tr><th>#</th><th>Name</th><th data-lv-col>Kind</th><th data-out-custom>Universe</th><th data-out-custom>Address</th>
+                            <th>On at</th><th>Off below</th><th>Hold (ms)</th><th data-lv-col>16-bit</th><th data-lv-col>Range from</th><th data-lv-col>to</th><th>When data stops</th><th data-lv-col>Value</th></tr></thead>
+                        <tbody id="outChannels"></tbody>
+                    </table></div>
+                </div>
+                <div class="card section">
+                    <div class="card-head"><h2>Output universes</h2></div>
+                    <p class="help">Where the data comes from. Wired DMX arrives on a DMX port set to DMX input or RDM responder.</p>
+                    <div class="table-wrap"><table class="out-table">
+                        <thead><tr><th>Universe</th><th>On</th><th>Art-Net</th><th data-feature="sacn">sACN</th><th>Protocol</th><th>Merge</th>
+                            <th>Follows</th><th>Wired port</th><th>Wired and network</th></tr></thead>
+                        <tbody id="outUniverses"></tbody>
+                    </table></div>
+                </div>
+                <div class="btn-row section"><button type="submit" class="btn primary">Save</button></div>
+            </form>
         </section>
 
         <!-- ================= Ports ================= -->

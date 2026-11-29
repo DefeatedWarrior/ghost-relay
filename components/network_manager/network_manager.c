@@ -35,6 +35,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "board.h"
+#include "board_hw.h"
 #include "board_gpio.h"
 #include "captive_dns.h"
 #include "eth_watch.h"
@@ -542,13 +543,13 @@ static uint32_t now_ms(void)
 static esp_err_t w5500_reset_hw(esp_eth_phy_t *phy)
 {
     (void)phy;
-    if (BOARD_ETH_RST_GPIO < 0) {
+    if (board_hw()->eth.rst < 0) {
         return ESP_OK;   /* not wired: the driver's software reset only */
     }
-    gpio_set_direction(BOARD_ETH_RST_GPIO, GPIO_MODE_OUTPUT);
-    gpio_set_level(BOARD_ETH_RST_GPIO, 0);
+    gpio_set_direction(board_hw()->eth.rst, GPIO_MODE_OUTPUT);
+    gpio_set_level(board_hw()->eth.rst, 0);
     esp_rom_delay_us(W5500_RESET_LOW_US);
-    gpio_set_level(BOARD_ETH_RST_GPIO, 1);
+    gpio_set_level(board_hw()->eth.rst, 1);
     vTaskDelay(pdMS_TO_TICKS(W5500_RESET_WAIT_MS));
     return ESP_OK;
 }
@@ -640,15 +641,21 @@ esp_err_t network_ethernet_connect(const ip_config_t *config)
     return ESP_ERR_NOT_SUPPORTED;   /* menuconfig: Ghost Relay > Features > Wired Ethernet */
 #else
     ESP_LOGI(TAG, "Initialising W5500 SPI Ethernet...");
+    const board_hw_t *hw = board_hw();
+    if (board_pin_claim(hw->eth.sck, "Ethernet") != ESP_OK || board_pin_claim(hw->eth.mosi, "Ethernet") != ESP_OK ||
+        board_pin_claim(hw->eth.miso, "Ethernet") != ESP_OK || board_pin_claim(hw->eth.cs, "Ethernet") != ESP_OK ||
+        board_pin_claim(hw->eth.irq, "Ethernet") != ESP_OK || board_pin_claim(hw->eth.rst, "Ethernet") != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;   /* board_pin_claim() logged which pin */
+    }
 
     spi_bus_config_t buscfg = {
-        .mosi_io_num   = BOARD_ETH_MOSI_GPIO,
-        .miso_io_num   = BOARD_ETH_MISO_GPIO,
-        .sclk_io_num   = BOARD_ETH_SCK_GPIO,
+        .mosi_io_num   = board_hw()->eth.mosi,
+        .miso_io_num   = board_hw()->eth.miso,
+        .sclk_io_num   = board_hw()->eth.sck,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
     };
-    esp_err_t ret = spi_bus_initialize(BOARD_ETH_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO);
+    esp_err_t ret = spi_bus_initialize((spi_host_device_t)board_hw()->eth.spi_host, &buscfg, SPI_DMA_CH_AUTO);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "spi_bus_initialize failed: %s", esp_err_to_name(ret));
         return ret;
@@ -660,9 +667,9 @@ esp_err_t network_ethernet_connect(const ip_config_t *config)
         .address_bits   = 8,
         .dummy_bits     = 0,
         .mode           = 0,
-        .spics_io_num   = BOARD_ETH_CS_GPIO,
+        .spics_io_num   = board_hw()->eth.cs,
         .queue_size     = 20,
-        .clock_speed_hz = BOARD_ETH_SPI_MHZ * 1000 * 1000,
+        .clock_speed_hz = board_hw()->eth.spi_mhz * 1000 * 1000,
     };
 
     esp_err_t isr_ret = board_gpio_isr_service();
@@ -670,12 +677,12 @@ esp_err_t network_ethernet_connect(const ip_config_t *config)
         ESP_LOGW(TAG, "GPIO ISR service failed: %d", isr_ret);
     }
 
-    eth_w5500_config_t w5500_cfg = ETH_W5500_DEFAULT_CONFIG(BOARD_ETH_SPI_HOST, &devcfg);
-    w5500_cfg.int_gpio_num = BOARD_ETH_INT_GPIO;
+    eth_w5500_config_t w5500_cfg = ETH_W5500_DEFAULT_CONFIG((spi_host_device_t)board_hw()->eth.spi_host, &devcfg);
+    w5500_cfg.int_gpio_num = board_hw()->eth.irq;
 
     eth_mac_config_t mac_cfg = ETH_MAC_DEFAULT_CONFIG();
     eth_phy_config_t phy_cfg = ETH_PHY_DEFAULT_CONFIG();
-    phy_cfg.reset_gpio_num = BOARD_ETH_RST_GPIO;   /* -1: no reset line */
+    phy_cfg.reset_gpio_num = board_hw()->eth.rst;   /* -1: no reset line */
 
     esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500_cfg, &mac_cfg);
     if (!mac) {

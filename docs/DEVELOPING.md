@@ -24,9 +24,9 @@ Then use `tools/build.sh`, which wraps `idf.py` once per board:
 
 ```bash
 tools/build.sh list                              # boards you can build
-tools/build.sh esp-node-2rdm                     # build one board
-tools/build.sh esp-node-2rdm -p PORT flash monitor
-tools/build.sh esp-node-2rdm menuconfig          # change features for that board
+tools/build.sh relay8-pico                       # build one board
+tools/build.sh relay8-pico -p PORT flash monitor
+tools/build.sh relay8-pico menuconfig            # change features for that board
 tools/build.sh all                               # build every board
 ```
 
@@ -66,8 +66,6 @@ link (ESP-IDF's own `__DATE__` only changes on a clean build).
 | Board (`tools/build.sh …`) | Chip | Flash / PSRAM | Partition table | Pin header | Status |
 |---|---|---|---|---|---|
 | `relay8-pico` | ESP32 (ESP32-PICO-KIT V4.1, PICO-D4) | 4 MB / none | `partitions_4mb.csv` | `boards/relay8_pico.h` | Will's 8-relay unit; 1 DMX port, Wi-Fi only; builds, **never run on hardware**, no relay output yet |
-| `esp-node-2rdm` | ESP32-S3 | 16 MB / 8 MB octal | `partitions_16mb.csv` | `boards/esp_node_2rdm.h` | prototype, in use |
-| `ghostlight-rev1` | ESP32-S3 (WROOM-1-N8) | 8 MB / none | `partitions_8mb.csv` | `boards/ghostlight_rev1.h` | PCB in [ghostlight-node](https://github.com/DefeatedWarrior/ghostlight-node), not run yet |
 | `esp32-devkitc` | ESP32 (WROOM-32) | 4 MB / none | `partitions_4mb.csv` | `boards/esp32_devkitc.h` | runs: the 1.2.0 release on a DevKitC boots and answers Art-Net; DMX ports not checked |
 | `esp32s3-devkitc` | ESP32-S3 (DevKitC-1) | 8 MB / none | `partitions_8mb.csv` | `boards/esp32s3_devkitc.h` | Wi-Fi only (no W5500), builds, **never run on hardware** |
 
@@ -76,8 +74,10 @@ Pin headers live in `components/board/include/`. Settings files live in
 
 **Partition tables differ between boards.** The app slots and LittleFS sit at
 different addresses on each board. If you flash a device with a build made for
-another board, the stored settings and scenes are lost. The 16 MB table is
-the layout the prototype already runs, so don't change it.
+another board, the stored settings and scenes are lost.
+
+Ghostlight's own boards (`esp-node-2rdm`, `ghostlight-rev1`) were dropped in
+Stage 1: Ghost Relay builds for relay units and the two DevKitCs only.
 
 The ESP32 DevKitC wiring is in the comment at the top of
 `boards/esp32_devkitc.h`. On the original ESP32 the console stays on UART0
@@ -143,10 +143,17 @@ main/                 the application: wires the components together
   app_artnet.c        ArtPollReply status, ArtAddress, ArtIpProg
   app_config.c        applies the settings to the running ports
   app_scenes.c        power-on scenes, ArtAddress failsafe record
-  app_indicator.c     status LED, port LEDs, factory-reset button
+  app_indicator.c     status LED (relay-unit patterns), port LEDs, factory-reset button
+  app_outputs.c       output task: output universes -> patch -> engine -> drivers
+  app_power_reset.c   five quick power-ups reset the settings
+  app_boot_guard.c    boot-loop guard (safe mode)
   Kconfig.projbuild   board choice and feature switches
 components/
-  board               board.h: picks the pin header for the selected board
+  board               board.h: picks the pin header for the selected board;
+                      board_hw.c: the hardware description (board_hw()) and
+                      the pin registry (board_pin_claim())
+  outputs             output engine (switch / level channels, patch), output
+                      drivers (out_gpio.c: relays), input driver interface
   config_manager      settings (JSON in LittleFS), defaults, sanitising
   dmx_handler         DMX/RDM ports on top of esp_dmx (one task per port)
   esp_dmx             DMX/RDM UART driver (vendored, with local fixes)
@@ -169,7 +176,8 @@ components/
   web_server          HTTP API and the web UI (web_ui/, built into web_files.h);
                       web_tools.c = diagnostics and tools, web_tester.c = /api/tester,
                       web_signal.c = /api/network/sources, /api/network/nodes
-                      and the captive redirect, fw_tag.c = board check on uploads
+                      and the captive redirect, web_outputs.c = /api/outputs,
+                      fw_tag.c = board check on uploads
   led_manager         WS2812 status LED
   diag                log ring buffer, reset reason, core dump, memory / stacks
   storage_manager     LittleFS mount, whole-file writes (temp file + rename)
@@ -192,7 +200,8 @@ embedded copy with `python3 tools/gen_web_files.py`.
 `python3 tools/ui_mock.py` serves `web_ui/` at http://localhost:8090/ and
 fakes every API endpoint and the level WebSocket, with simulated DMX (a
 console on the inputs, one flickering channel, a signal loss every 45 s), RDM
-fixtures and a log. `--tester` starts in tester mode, `--no-ethernet`,
+fixtures and a log. It fakes a `relay8-pico` (one receive-only port, 8
+relays following port 1) unless you pass `--board esp32-devkitc`. `--tester` starts in tester mode, `--no-ethernet`,
 `--ports N` and `--off rdm,scenes,...` mimic other builds, `--setup`
 shows the first-run setup and `--no-login` starts with sign-in turned off.
 `--signal good|offbyone|nothing|filtered|lossy|multicast` picks what the
@@ -355,11 +364,42 @@ An input port (DMX in, sent to the network) has `send_to` in its settings:
 - `"list"`: Art-Net and sACN unicast to up to 4 addresses
   (`CONFIG_SEND_LIST_MAX`). Not multicast, not 0.0.0.0 or 255.255.255.255,
   and at least one.
+- `"none"`: nothing goes on the network. The levels still reach this unit's
+  outputs. The default on `relay8-pico`, so a relay unit doesn't re-send
+  the desk.
 
 Wi-Fi access points hold broadcast and multicast frames until the next
 DTIM beacon and never resend a lost one, so on Wi-Fi unicast is the
 reliable choice. Changing the destination ends a running sACN stream first
 (stream-terminated packets to the old destinations).
+
+## Outputs (relays and other output drivers)
+
+The design is in [`DESIGN.md`](DESIGN.md), "Modular inputs and outputs":
+read it before changing anything here. In short:
+
+- Up to 4 **output universes** are merge-engine slots after the DMX ports
+  (`MERGE_SLOT_OUTPUT(n)`). Each takes Art-Net, sACN and one DMX input port
+  (`outputs.universes[]`: `from`, `wired_port`, `precedence`).
+- The **patch** maps each output to a universe and address (consecutive from
+  a start address, or custom). The RDM start address is the consecutive
+  start.
+- The **output engine** (`components/outputs/output_engine.c`, pure C, host
+  tested) turns levels into values: switch (on / off levels with a gap,
+  hold time, switch-on spacing) or level (8 or 16 bit, range), loss
+  actions, web tests and "all off" (30 s).
+- **Output drivers** (`output_driver.h`) write the values: `init`, `write`,
+  `safe` (everything off, any task) and an optional `panic_safe` (IRAM only,
+  called from the panic handler). To add one (PWM, an I2C expander, a DAC),
+  write `out_<name>.c`, list it in `output_drivers.c` and give the board a
+  group that uses it. A channel whose driver can't do its kind falls back.
+- Every output is off before its pin becomes an output, on restart (shutdown
+  handler), on a crash (`-Wl,--wrap=esp_panic_handler`) and during a
+  firmware update.
+- Web: `GET /api/outputs` (state, source, test), `POST /api/outputs/test`
+  `{"channel": 1, "value": 1}` or `{"channel": 1, "release": true}`,
+  `POST /api/outputs/all-off` `{"on": true}`. Settings go through
+  `/api/config` under `"outputs"`.
 
 ## Settings files and the start-up notice
 
@@ -410,7 +450,7 @@ in bytes (`uxTaskGetSystemState()`, so `CONFIG_FREERTOS_USE_TRACE_FACILITY`
 is on). The main loop logs the same every 30 s, marked "LOW" below 16 KB of
 internal RAM or 512 bytes of stack: as a warning while internal RAM is low
 right now or when a lowest figure falls further, otherwise as information.
-On esp-node-2rdm, received packets and lwIP buffers go in PSRAM
+On Ghostlight's esp-node-2rdm (a board with PSRAM, no longer built here), received packets and lwIP buffers went in PSRAM
 (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`). It isn't free: the option rules
 out dynamic Wi-Fi transmit buffers, and 16 static ones (1.6 KB each) are
 allocated at start-up. All told, 16.5 KB less internal RAM is free when idle.
@@ -569,7 +609,7 @@ each back. Standard library only; it needs UDP port 6454 on your computer.
 ## W5500 Ethernet
 
 - **Reset pulse:** where the board wires the W5500's RSTn
-  (`BOARD_ETH_RST_GPIO`: ghostlight-rev1, esp32-devkitc), the driver holds it
+  (`BOARD_ETH_RST_GPIO`: esp32-devkitc), the driver holds it
   low for 1 ms and waits 3 ms before using the chip (`w5500_reset_hw()` in
   `network_manager.c`, replacing ESP-IDF 5.2's 100 us). The datasheet asks
   for at least 500 us low and up to 1 ms for the PLL to lock after release.
@@ -654,6 +694,12 @@ it allocates its buffers only in tester mode. The API is in `web_tester.c`.
    including `BOARD_ID`, which must be the `boards/<your-board>` folder name
    (web firmware uploads are checked against it).
    Anything optional you leave out defaults to "not fitted" (-1).
+   Optional board facts: `BOARD_DMX_MODES` (modes each port's wiring
+   allows, for example `BOARD_MODES_RECEIVE` for a passive thru),
+   `BOARD_DMX_DEFAULT_MODE`, `BOARD_DMX_DEFAULT_SEND_TO`, the relays
+   (`BOARD_RELAY_DRIVER`, `_COUNT`, `_GPIO_LIST`, `_ACTIVE_LOW`), and
+   `BOARD_RESERVED_PINS` / `BOARD_STRAP_PINS` (flash, console, straps:
+   `board_pin_claim()` refuses reserved pins).
 2. Add a `config BOARD_<YOUR_BOARD>` entry to the `NODE_BOARD` choice in
    `main/Kconfig.projbuild`. Give it a `depends on IDF_TARGET_<CHIP>`, and add
    `select BOARD_HAS_W5500` if it has one.
@@ -753,8 +799,9 @@ How it works:
 - Seeds: `fuzz/seeds/artnet` and `fuzz/seeds/sacn` are made by
   `fuzz/make_seeds.c` (run `make -C tests/host seeds` after changing it).
   `fuzz/seeds/config` holds JSON files written by hand.
-- The host build is the ESP-NODE-2RDM board (2 ports) with every feature
-  on (`stubs/sdkconfig.h`).
+- The host build is the `esp32-devkitc` board (2 ports, W5500) with every
+  feature on (`stubs/sdkconfig.h`). `test_relay8` builds the settings code
+  again as `relay8-pico` (1 port, `stubs_relay8/sdkconfig.h`).
 
 When a fuzzer finds a bug, fix it in the component and add the input as a
 unit test, so it can't come back.
@@ -766,8 +813,7 @@ on Ubuntu with clang. If a fuzzer crashes, the crashing inputs are uploaded
 as an artifact.
 
 `.github/workflows/build.yml` builds every
-board, plus `relay8-pico-minimal`, `esp-node-2rdm-minimal` and
-`esp32-devkitc-minimal` (every feature off), in the `espressif/idf:v5.2.6` container. It runs `tools/build.sh` exactly as
+board, plus `relay8-pico-minimal` and `esp32-devkitc-minimal` (every feature off), in the `espressif/idf:v5.2.6` container. It runs `tools/build.sh` exactly as
 above. ESP-IDF's own size check fails a build when the app no longer fits its
 partition. The binaries, `flasher_args.json` and the `sdkconfig` of each build
 are uploaded as artifacts.

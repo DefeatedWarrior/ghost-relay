@@ -1,9 +1,10 @@
 /* Host test build: the sdkconfig options the tested components read.
- * Board: ESP-NODE-2RDM (2 DMX ports), every feature switch on. */
+ * Board: esp32-devkitc (2 DMX ports, W5500), every feature switch on.
+ * stubs_relay8/sdkconfig.h is the relay8-pico (1 port) variant. */
 #pragma once
-#define CONFIG_IDF_TARGET_ESP32S3 1
+#define CONFIG_IDF_TARGET_ESP32 1
 #define CONFIG_FREERTOS_HZ 1000
-#define CONFIG_BOARD_ESP_NODE_2RDM 1
+#define CONFIG_BOARD_ESP32_DEVKITC 1
 #define CONFIG_BOARD_HAS_W5500 1
 #define CONFIG_NODE_ETHERNET 1
 #define CONFIG_NODE_SACN 1

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ui-mock",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["tools/ui_mock.py", "--no-login"],
+      "port": 8090
+    }
+  ]
+}

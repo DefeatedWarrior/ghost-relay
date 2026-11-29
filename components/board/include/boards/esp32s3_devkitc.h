@@ -1,7 +1,7 @@
 /*
  * ESP32-S3 DevKitC-1 (any N8 / N8R8 / N16R8 module) with 2 RS-485
- * transceivers and no Ethernet chip: Wi-Fi only. Same DMX pins as the
- * ESP-NODE-2RDM prototype. Settings: boards/esp32s3-devkitc/sdkconfig.defaults
+ * transceivers and no Ethernet chip: Wi-Fi only.
+ * Settings: boards/esp32s3-devkitc/sdkconfig.defaults
  *
  *   RS-485 transceiver (MAX485, SP3485, ...)   DevKitC-1
  *   port 1  DI  <- GPIO17   RO -> GPIO16   DE + /RE <- GPIO39
@@ -26,3 +26,10 @@
 
 #define BOARD_STATUS_LED_GPIO   48               /* v1.1 boards: 38 */
 #define BOARD_RESET_BUTTON_GPIO 0                /* BOOT */
+
+/* Module flash 26-32 (octal PSRAM modules also 33-37); USB 19, 20; console 43, 44 */
+#define BOARD_RESERVED_PINS     (BOARD_PIN(19) | BOARD_PIN(20) | BOARD_PIN(26) | BOARD_PIN(27) | \
+                                 BOARD_PIN(28) | BOARD_PIN(29) | BOARD_PIN(30) | BOARD_PIN(31) | \
+                                 BOARD_PIN(32) | BOARD_PIN(33) | BOARD_PIN(34) | BOARD_PIN(35) | \
+                                 BOARD_PIN(36) | BOARD_PIN(37) | BOARD_PIN(43) | BOARD_PIN(44))
+#define BOARD_STRAP_PINS        (BOARD_PIN(0) | BOARD_PIN(3) | BOARD_PIN(45) | BOARD_PIN(46))

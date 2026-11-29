@@ -49,6 +49,7 @@
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
 #include "config_manager.h"
+#include "board_hw.h"
 #include "dmx_handler.h"
 #include "network_manager.h"
 #include "artnet_receiver.h"
@@ -99,8 +100,21 @@ typedef struct {
     int64_t nodes_checked_us;
 } route_t;
 
+/* Live routing for one output universe (config_t.outputs.universe[]), read
+ * by the receive callbacks. Merge slot MERGE_SLOT_OUTPUT(n). */
+typedef struct {
+    volatile bool enabled;
+    volatile uint8_t from;             /* out_from_t */
+    volatile uint8_t wired_port;       /* 0 = none */
+    volatile uint8_t wired_priority;   /* merge priority of the wired source (out_prec_t) */
+    volatile protocol_mode_t proto;
+    volatile uint16_t artnet;
+    volatile uint16_t sacn;
+} out_route_t;
+
 typedef struct {
     route_t route[NPORTS];
+    out_route_t out_route[OUTPUT_UNIVERSES_MAX];
     port_config_t applied[NPORTS];       /* settings the ports run with now */
     bool applied_valid;
     EventGroupHandle_t events;
@@ -178,8 +192,32 @@ uint32_t app_web_identify_left(void);
 /* Starts the reset button and port LED tasks (if the board has them) */
 void app_indicator_start_tasks(void);
 
+/* app_outputs.c: the output task (outputs follow the output universes) */
+void app_outputs_start(void);
+void app_outputs_kick(void);              /* new data or sync: step now (any task) */
+void app_outputs_apply(const config_t *c);/* settings changed (main task) */
+void app_outputs_all_off(bool on);        /* web "all off" (30 s) / release */
+esp_err_t app_outputs_test(uint8_t ch, int32_t value);   /* web test, -1 = release */
+struct cJSON *app_outputs_status_json(void);
+/* Worst data state of the output universes in use: OUTPUT_DATA_LIVE if any
+ * is live, else LOST if any was lost, else NONE (status LED) */
+uint8_t app_outputs_data(void);
+void app_outputs_hold(bool hold);           /* firmware update: all off until restart */
+uint16_t app_outputs_footprint(void);     /* RDM: DMX footprint of the patch */
+uint16_t app_outputs_footprint_of(const config_t *c);   /* the same for these settings */
+/* app_config.c: an RDM controller changed a responder port's start address:
+ * copy it into the patch (main task, once a second and before each apply) */
+void app_rdm_address_sync(void);
+
 /* app_boot_guard.c */
 void app_boot_guard_begin(void);         /* right after diag_init() */
 void app_boot_guard_tick(void);          /* from the main loop */
 const char *app_safe_mode_notice(void);  /* NULL unless in safe mode */
 void app_leave_safe_mode(void);
+
+/* app_power_reset.c: five quick power-ups reset the settings */
+void app_power_reset_begin(void);        /* after config_load() */
+void app_power_reset_tick(void);         /* from the main loop */
+uint8_t app_power_reset_count(void);     /* quick power-ups so far (0 once running 3 s) */
+/* app_indicator.c: status LED, once a second from the main loop */
+void app_indicator_tick(void);

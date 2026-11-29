@@ -41,8 +41,8 @@ static void test_found_across_chunks(void)
     char id[FW_TAG_ID_MAX];
     /* every split point of the marker over a chunk boundary */
     for (size_t at = 4090; at < 4100 + 24; at++) {
-        CHECK(scan_image("ghostlight-rev1", at, 9000, 4096, id));
-        CHECK_STR(id, "ghostlight-rev1");
+        CHECK(scan_image("esp32s3-devkitc", at, 9000, 4096, id));
+        CHECK_STR(id, "esp32s3-devkitc");
     }
     CHECK(scan_image("esp32-devkitc", 100, 1000, 1, id));    /* a byte at a time */
     CHECK_STR(id, "esp32-devkitc");

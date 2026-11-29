@@ -9,9 +9,10 @@
  *   DMX port 1   UART1  TX 25 (DI)  RX 26 (RO)  DIR 27 (DE + /RE, high = transmit)
  *                RO through 1.2 kohm, 2.2 kohm from GPIO26 to GND (5 V module);
  *                680 ohm from GPIO27 to GND keeps the driver off at reset
- *   Relays 1-8   GPIO 9, 10, 5, 18, 23, 19, 22, 21 (IN1..IN8), expected
- *                active low. Relay board VCC to 3V3, JD-VCC to 5 V, jumper
- *                removed. Not driven yet: relay output arrives in Stage 1.
+ *   Relays 1-8   GPIO 9, 10, 5, 18, 23, 19, 22, 21 (IN1..IN8), active low
+ *                (Will, 29 November 2026). Relay board VCC to 3V3, JD-VCC to
+ *                5 V, jumper removed. A relay is off while its pin is high or
+ *                not driven, so it stays off through reset and boot.
  *   Status LED   WS2812B DIN on GPIO33 (about 330 ohm in series)
  *   BOOT button  GPIO0 on the PICO-KIT: hold 10 s to factory reset. Not
  *                reachable in the finished case.
@@ -29,9 +30,10 @@
  *     crystal option off (the default).
  *
  * The DMX in and out XLRs are wired in parallel (passive thru): this port
- * must never send DMX frames. Until Stage 1 enforces that (disabled, DMX
- * input or RDM responder only), do not run this build with a DMX line
- * connected.
+ * must never send DMX frames. BOARD_DMX_MODES allows it disabled, DMX input
+ * and RDM responder only; the settings, the DMX tester and the DMX tools
+ * keep to that (config_sanitize(), dmx_tools). The driver still transmits
+ * RDM responses, which is what a responder on a thru line does.
  */
 #pragma once
 
@@ -47,5 +49,23 @@
 
 /* No W5500: no BOARD_ETH_* pins (Kconfig does not select BOARD_HAS_W5500) */
 
+/* Never sends DMX frames (passive thru): disabled, DMX input, RDM responder.
+ * Starts as an RDM responder that sends nothing to the network. */
+#define BOARD_DMX_MODES         { BOARD_MODES_RECEIVE }
+#define BOARD_DMX_DEFAULT_MODE  { BOARD_MODE_RDM_RESPONDER }
+#define BOARD_DMX_DEFAULT_SEND_TO { BOARD_SEND_TO_NONE }
+
+#define BOARD_RELAY_DRIVER      BOARD_RELAY_GPIO
+#define BOARD_RELAY_COUNT       8
+#define BOARD_RELAY_GPIO_LIST   { 9, 10, 5, 18, 23, 19, 22, 21 }
+#define BOARD_RELAY_ACTIVE_LOW  1
+
 #define BOARD_STATUS_LED_GPIO   33
 #define BOARD_RESET_BUTTON_GPIO 0       /* BOOT */
+
+/* PICO-D4 embedded flash 6, 7, 8, 11, 16, 17; console 1, 3 */
+#define BOARD_RESERVED_PINS     (BOARD_PIN(1) | BOARD_PIN(3) | BOARD_PIN(6) | BOARD_PIN(7) | \
+                                 BOARD_PIN(8) | BOARD_PIN(11) | BOARD_PIN(16) | BOARD_PIN(17))
+/* Strapping pins in use: GPIO0 (button), GPIO5 (relay 3). GPIO12 is left
+ * free: it must be low at power-on (3.3 V flash). */
+#define BOARD_STRAP_PINS        (BOARD_PIN(0) | BOARD_PIN(2) | BOARD_PIN(5) | BOARD_PIN(12) | BOARD_PIN(15))

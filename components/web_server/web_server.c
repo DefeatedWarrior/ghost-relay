@@ -49,6 +49,7 @@
 #include "mbedtls/sha256.h"
 #include "esp_random.h"
 #include "board.h"
+#include "board_hw.h"
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -294,7 +295,8 @@ esp_err_t web_server_start(void)
     // /api/network/wifi-scan + /api/ports/* x6 + /api/system/* x5 +
     // /api/rdm/discover + /api/rdm/identify + /api/scenes x3 (list/record/playback) +
     // /api/scenes/1..16 DELETE x16 + /ws = 43 routes → use 48 for headroom.
-    config.max_uri_handlers = 77 + 3 * CONFIG_DMX_PORTS + WEB_TESTER_ROUTES + WEB_SIGNAL_ROUTES;
+    config.max_uri_handlers = 77 + 3 * CONFIG_DMX_PORTS + WEB_TESTER_ROUTES + WEB_SIGNAL_ROUTES +
+                              WEB_OUTPUTS_ROUTES;
 
     // Remove WebSocket clients whenever their socket closes (browser tab
     // closed, WiFi dropped, LRU purge) - not only on a CLOSE frame.
@@ -389,6 +391,7 @@ esp_err_t web_server_start(void)
     web_tools_register(server_state.server);
     web_tester_register(server_state.server);
     web_signal_register(server_state.server);   /* signal check, captive portal */
+    web_outputs_register(server_state.server);  /* relays and other outputs */
 
     // System APIs
     httpd_uri_t system_info_uri = {
@@ -1272,6 +1275,13 @@ static esp_err_t api_system_info_handler(httpd_req_t *req)
     cJSON_AddStringToObject(json, "board_id", BOARD_ID);
     cJSON_AddStringToObject(json, "chip", WEB_CHIP_NAME);
     cJSON_AddNumberToObject(json, "ports", CONFIG_DMX_PORTS);
+    /* Modes each DMX port may run (bit n = mode n): a port wired as a
+     * passive thru can only receive */
+    cJSON *pm = cJSON_AddArrayToObject(json, "port_modes");
+    for (int p = 0; pm && p < CONFIG_DMX_PORTS; p++) {
+        cJSON_AddItemToArray(pm, cJSON_CreateNumber(board_hw()->dmx[p].modes));
+    }
+    cJSON_AddNumberToObject(json, "outputs", board_output_count());
     /* What this firmware was built with (menuconfig: Ghost Relay > Features);
      * the web UI hides what is missing */
     cJSON *feat = cJSON_AddObjectToObject(json, "features");
@@ -1404,6 +1414,11 @@ static esp_err_t api_system_factory_reset_handler(httpd_req_t *req)
  * The scanner is given this array as its pattern, so the marker exists once. */
 __attribute__((used)) static const char k_board_tag[] = FW_TAG_PREFIX BOARD_ID "\x03";
 
+static void update_started(bool started)
+{
+    if (s_hooks && s_hooks->update_started) s_hooks->update_started(started);
+}
+
 static esp_err_t api_system_ota_handler(httpd_req_t *req)
 {
     server_state.total_requests++;
@@ -1426,9 +1441,14 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
 
     ESP_LOGI(TAG, "OTA update: %d bytes -> %s", req->content_len, update_partition->label);
 
+    /* Outputs off before the flash is erased: the unit stops following
+     * DMX until it restarts (put back if the update fails) */
+    update_started(true);
+
     esp_ota_handle_t ota_handle = 0;
     esp_err_t err = esp_ota_begin(update_partition, OTA_WITH_SEQUENTIAL_WRITES, &ota_handle);
     if (err != ESP_OK) {
+        update_started(false);
         ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err));
         send_error_response(req, 500, "OTA begin failed");
         return ESP_OK;
@@ -1437,6 +1457,7 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
     char *buf = malloc(4096);
     if (!buf) {
         esp_ota_abort(ota_handle);
+        update_started(false);
         send_error_response(req, 500, "Memory allocation failed");
         return ESP_OK;
     }
@@ -1506,6 +1527,7 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
     }
     if (write_error) {
         esp_ota_abort(ota_handle);
+        update_started(false);
         if (refuse && strcmp(refuse, "board") == 0) {
             char msg[160];
             snprintf(msg, sizeof(msg), "This firmware is for the %s board, and this node is %s (%s). "
@@ -1524,12 +1546,14 @@ static esp_err_t api_system_ota_handler(httpd_req_t *req)
     err = esp_ota_end(ota_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_end: %s", esp_err_to_name(err));
+        update_started(false);
         send_error_response(req, 400, "Image validation failed - file may be corrupt or for another chip");
         return ESP_OK;
     }
 
     err = esp_ota_set_boot_partition(update_partition);
     if (err != ESP_OK) {
+        update_started(false);
         send_error_response(req, 500, "Failed to set boot partition");
         return ESP_OK;
     }

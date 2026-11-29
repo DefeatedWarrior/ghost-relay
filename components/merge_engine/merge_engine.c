@@ -10,10 +10,12 @@
 #include "freertos/semphr.h"
 #include <string.h>
 #include <inttypes.h>
+#include <stdlib.h>
+#include "board_hw.h"
 
 static const char *TAG = "merge_engine";
 
-#define MERGE_PORTS CONFIG_DMX_PORTS
+#define MERGE_PORTS MERGE_SLOTS
 
 /* Per-address priority (0xDD) is considered stale after this long without a
  * 0xDD packet; the source then reverts to its packet priority. */
@@ -89,9 +91,13 @@ typedef struct {
     merge_stats_t stats;
 } port_ctx_t;
 
+/* A context is ~9.6 KB, so it exists only for a slot that can use it: DMX
+ * ports that may output (from merge_engine_init()) and output universes
+ * once configured (merge_engine_config()). Published once, never freed
+ * while running: the receive callbacks read the pointer without a lock. */
 static struct {
     bool initialized;
-    port_ctx_t port[MERGE_PORTS];
+    port_ctx_t *port[MERGE_PORTS];
 } s_merge;
 
 static port_ctx_t *ctx_for(uint8_t port)
@@ -99,7 +105,31 @@ static port_ctx_t *ctx_for(uint8_t port)
     if (!s_merge.initialized || port < 1 || port > MERGE_PORTS) {
         return NULL;
     }
-    return &s_merge.port[port - 1];
+    return __atomic_load_n(&s_merge.port[port - 1], __ATOMIC_ACQUIRE);
+}
+
+static port_ctx_t *ctx_create(uint8_t port)
+{
+    port_ctx_t *ctx = ctx_for(port);
+    if (ctx || port < 1 || port > MERGE_PORTS) return ctx;
+    ctx = calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        ESP_LOGE(TAG, "Slot %u: no memory for a merge context (%u bytes)", port, (unsigned)sizeof(*ctx));
+        return NULL;
+    }
+    ctx->mutex = xSemaphoreCreateMutex();
+    if (!ctx->mutex) {
+        free(ctx);
+        return NULL;
+    }
+    ctx->mode = MERGE_MODE_HTP;
+    ctx->protocol_mode = PROTOCOL_MERGE_BOTH;
+    ctx->loss = LOSS_HOLD_LAST_LOOK;
+    ctx->timeout_us = MERGE_DEFAULT_TIMEOUT_US;
+    ctx->owner = NO_SOURCE;
+    memset(ctx->ltp_src, NO_SOURCE, sizeof(ctx->ltp_src));
+    __atomic_store_n(&s_merge.port[port - 1], ctx, __ATOMIC_RELEASE);
+    return ctx;
 }
 
 static const char *proto_name(source_protocol_t p)
@@ -245,21 +275,12 @@ esp_err_t merge_engine_init(void)
         return ESP_OK;
     }
     memset(&s_merge, 0, sizeof(s_merge));
-    for (int p = 0; p < MERGE_PORTS; p++) {
-        port_ctx_t *ctx = &s_merge.port[p];
-        ctx->mutex = xSemaphoreCreateMutex();
-        if (!ctx->mutex) {
-            ESP_LOGE(TAG, "mutex alloc failed");
+    s_merge.initialized = true;
+    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
+        if (board_port_can_output(p) && !ctx_create((uint8_t)p)) {
             return ESP_ERR_NO_MEM;
         }
-        ctx->mode = MERGE_MODE_HTP;
-        ctx->protocol_mode = PROTOCOL_MERGE_BOTH;
-        ctx->loss = LOSS_HOLD_LAST_LOOK;
-        ctx->timeout_us = MERGE_DEFAULT_TIMEOUT_US;
-        ctx->owner = NO_SOURCE;
-        memset(ctx->ltp_src, NO_SOURCE, sizeof(ctx->ltp_src));
     }
-    s_merge.initialized = true;
     ESP_LOGI(TAG, "Merge engine initialised (%d sources/port)", MERGE_MAX_SOURCES);
     return ESP_OK;
 }
@@ -270,8 +291,9 @@ esp_err_t merge_engine_deinit(void)
         return ESP_ERR_INVALID_STATE;
     }
     for (int p = 0; p < MERGE_PORTS; p++) {
-        if (s_merge.port[p].mutex) {
-            vSemaphoreDelete(s_merge.port[p].mutex);
+        if (s_merge.port[p]) {
+            vSemaphoreDelete(s_merge.port[p]->mutex);
+            free(s_merge.port[p]);
         }
     }
     memset(&s_merge, 0, sizeof(s_merge));
@@ -280,7 +302,8 @@ esp_err_t merge_engine_deinit(void)
 
 esp_err_t merge_engine_config(uint8_t port, merge_mode_t mode, uint32_t timeout_ms)
 {
-    port_ctx_t *ctx = ctx_for(port);
+    /* the one call that creates an output universe's context (main task) */
+    port_ctx_t *ctx = port > CONFIG_DMX_PORTS ? ctx_create(port) : ctx_for(port);
     if (!ctx) return ESP_ERR_INVALID_ARG;
     if (mode > MERGE_MODE_DISABLE) return ESP_ERR_INVALID_ARG;
     if (timeout_ms < 500) timeout_ms = 500;

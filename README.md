@@ -11,26 +11,21 @@ Ghost Relay is Will's relay firmware, built on his own
 
 ## Status
 
-**Stage 0: baseline. There is no relay output yet, and nothing in this
-repository has been built or tested on relay hardware.**
-
-What Stage 0 holds: Ghostlight's firmware, renamed to Ghost Relay, plus a
-build profile for the first target, `relay8-pico`. Everything below compiles
-and the host tests pass. None of it has run on the relay unit.
+**Stage 1: relay output for `relay8-pico`, written, built and host-tested.
+Nothing in this repository has run on relay hardware yet.** The bench
+checks still to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
 
 | Stage | What it adds | State |
 |---|---|---|
 | 0 | Baseline copy, rename, `relay8-pico` build | done (compile and host tests only) |
-| 1 | Relay output on Will's 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | not started |
+| 1 | Relay output on Will's 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | built and host-tested; bench checks to do |
 | 2 | Any board set up in the web page: one image per chip family | not started |
 | 3 | Ethernet (W5500, LAN8720), I2C and shift-register relay drivers, ready-made boards | not started |
 | 4 | Plugins and sensor nodes | not started |
 
-**Do not flash the Stage 0 `relay8-pico` image onto a unit connected to a DMX
-line.** Its DMX port still defaults to DMX output, as Ghostlight's ports do.
-On `relay8-pico` the DMX in and out connectors are wired straight through, so
-the node would transmit against the desk. Stage 1 limits that port to
-disabled, DMX input or RDM responder.
+On `relay8-pico` the DMX in and out connectors are wired straight through,
+so that port can only be disabled, a DMX input or an RDM responder (the
+default). It never sends DMX; RDM replies are the only time it transmits.
 
 ## First target: `relay8-pico`
 
@@ -39,7 +34,7 @@ An ESP32-PICO-KIT V4.1 (ESP32-PICO-D4, 4 MB flash, no PSRAM) on an
 
 | Function | GPIO |
 |---|---|
-| Relays 1 to 8 (IN1..IN8) | 9, 10, 5, 18, 23, 19, 22, 21 (from Stage 1) |
+| Relays 1 to 8 (IN1..IN8, active low) | 9, 10, 5, 18, 23, 19, 22, 21 |
 | DMX receive (MAX485 RO) | 26 |
 | DMX transmit (DI) | 25 |
 | DMX direction (DE and /RE) | 27, high = transmit |
@@ -49,8 +44,8 @@ An ESP32-PICO-KIT V4.1 (ESP32-PICO-D4, 4 MB flash, no PSRAM) on an
 Wiring notes and pin cautions are in
 [`components/board/include/boards/relay8_pico.h`](components/board/include/boards/relay8_pico.h).
 
-Other boards that build: `esp32-devkitc` (classic ESP32), `esp32s3-devkitc`,
-and Ghostlight's own `esp-node-2rdm` and `ghostlight-rev1`.
+Other boards that build: `esp32-devkitc` (classic ESP32, W5500, 2 DMX ports)
+and `esp32s3-devkitc` (2 DMX ports, Wi-Fi only). Neither has relays.
 
 ## Building
 

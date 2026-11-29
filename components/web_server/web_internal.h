@@ -38,6 +38,10 @@ void web_tester_register(httpd_handle_t server);
 /** Number of routes web_tester_register() adds */
 #define WEB_TESTER_ROUTES 6
 
+/* web_outputs.c: /api/outputs (status, test, all off) */
+void web_outputs_register(httpd_handle_t server);
+#define WEB_OUTPUTS_ROUTES 3
+
 /** Restart the node after @p ms, once the HTTP response has gone out */
 void web_restart_later(uint32_t ms);
 

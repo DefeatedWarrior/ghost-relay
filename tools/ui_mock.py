@@ -7,7 +7,8 @@ every /api/ endpoint plus the /ws level stream, with simulated DMX: a console
 on the input / receive ports (with one flickering channel and a signal loss
 every 45 s), Art-Net sources on the outputs, RDM fixtures and a log.
 
-    python3 tools/ui_mock.py                 # node mode, http://localhost:8090/
+    python3 tools/ui_mock.py                 # relay8-pico (8 relays), http://localhost:8090/
+    python3 tools/ui_mock.py --board esp32-devkitc   # 2 DMX ports, no outputs
     python3 tools/ui_mock.py --tester        # start in DMX tester mode
     python3 tools/ui_mock.py --no-ethernet --ports 4 --off rdm,scenes
     python3 tools/ui_mock.py --setup         # first-run setup screen
@@ -38,7 +39,9 @@ FEATURES = ['ethernet', 'sacn', 'rdm', 'scenes', 'dmx_tools', 'web_log', 'mdns',
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--port', type=int, default=8090)
-ap.add_argument('--ports', type=int, default=2, help='DMX ports (1-4)')
+ap.add_argument('--board', default='relay8-pico', choices=['relay8-pico', 'esp32-devkitc'],
+                help='relay8-pico: 1 receive-only DMX port and 8 relays (default)')
+ap.add_argument('--ports', type=int, default=None, help='DMX ports (1-4; default from the board)')
 ap.add_argument('--tester', action='store_true', help='start in DMX tester mode')
 ap.add_argument('--no-ethernet', action='store_true', help='firmware built without Ethernet')
 ap.add_argument('--off', default='', help='comma-separated features to leave out: ' + ','.join(FEATURES))
@@ -52,7 +55,11 @@ ap.add_argument('--root', default=ROOT, help='folder with index.html and main.js
 args = ap.parse_args()
 ROOT = args.root
 
-NP = max(1, min(4, args.ports))
+RELAY8 = args.board == 'relay8-pico'
+NP = max(1, min(4, args.ports or (1 if RELAY8 else 2)))
+NOUT = 8 if RELAY8 else 0
+MODES_ALL = 0b11111
+MODES_RECEIVE = (1 << 0) | (1 << 2) | (1 << 4)     # disabled, input, RDM responder
 FEAT = {f: True for f in FEATURES}
 for f in filter(None, args.off.split(',')):
     FEAT[f.strip()] = False
@@ -76,6 +83,18 @@ def default_port(n):
     }
 
 
+def default_outputs():
+    return {
+        'count': NOUT, 'surge_ms': 0,
+        'patch': {'mode': 'consecutive', 'universe': 1, 'start': 1,
+                  'custom': [{'universe': 1, 'address': i + 1} for i in range(NOUT)]},
+        'channels': [{'name': '', 'kind': 'switch', 'loss': 'off', 'on_level': 128, 'off_level': 118, 'min_ms': 100,
+                      'wide': False, 'range_min': 0, 'range_max': 65535, 'loss_value': 0} for _ in range(NOUT)],
+        'universes': [{'enabled': k == 0 and NOUT > 0, 'artnet': k, 'sacn': k + 1, 'protocol_mode': 4, 'merge_mode': 0,
+                       'from': 'both', 'wired_port': 1, 'precedence': 'highest'} for k in range(4)],
+    }
+
+
 def default_config():
     c = {
         'network': {
@@ -95,6 +114,9 @@ def default_config():
         c['network'].update({'eth_use_static_ip': False, 'eth_static_ip': '', 'eth_netmask': '255.255.255.0', 'eth_gateway': ''})
     for n in range(1, NP + 1):
         c[f'port{n}'] = default_port(n)
+        if RELAY8:
+            c[f'port{n}'].update({'mode': 4, 'send_to': 'none', 'rules': []})
+    c['outputs'] = default_outputs()
     return c
 
 
@@ -135,6 +157,9 @@ S = {
              'settings work as usual. The crash report is under System.') if args.safe_mode else '',
     'wifi': {'state': 'connected', 'ssid': 'Theatre-Tech', 'connect_at': 0},
     'ap_linger_until': 0,
+    'out_on': [False] * NOUT,       # switch state (with the on / off hysteresis)
+    'out_test': {},                 # channel -> (value, until)
+    'all_off_until': 0,
 }
 
 
@@ -398,7 +423,7 @@ def finish_selftest():
 def system_info():
     up = int(time.time() - BOOT)
     # The mock's defaults (2 ports, Ethernet) match the ESP32 DevKitC build
-    board = 'ESP32 DevKitC'
+    board = 'Ghost Relay 8 (ESP32-PICO-KIT)' if RELAY8 else 'ESP32 DevKitC'
     chip = 'ESP32'
     return {
         'firmware_version': '0.1.0-mock', 'build_date': 'Nov 21 2026', 'build_time': '22:00:00',
@@ -406,7 +431,8 @@ def system_info():
         'idf_version': 'v5.2.6', 'partition': 'ota_0', 'free_heap': 182344 - random.randint(0, 3000),
         'min_free_heap': 150112, 'uptime_sec': up, 'features': FEAT,
         'tester': {'available': FEAT['tester'], 'enabled': S['tester'], 'next_boot': bool(S['config']['tester']['enabled'])},
-        'board_id': 'esp32-devkitc',
+        'board_id': args.board,
+        'outputs': NOUT, 'port_modes': [MODES_RECEIVE if RELAY8 else MODES_ALL] * NP,
         **({'settings_notice': S['notice']} if S['notice'] else {}),
         **({'safe_mode': S['safe']} if S['safe'] else {}),
     }
@@ -604,6 +630,55 @@ def tester_json():
             'hist_edges_ms': HIST_EDGES_MS, 'ports': ports}
 
 
+def outputs_status():
+    """The output engine, roughly: consecutive or custom patch on universe
+    1-4, fed by the console on port 1 (wired DMX), tests and all off"""
+    o = S['config']['outputs']
+    now = time.time()
+    pt = o['patch']
+    data_lost = 40 < ((now - BOOT) % 45) < 44
+    chans = []
+    addr = pt['start']
+    for i, c in enumerate(o['channels'][:NOUT]):
+        if pt['mode'] == 'custom':
+            uni, a = pt['custom'][i]['universe'], pt['custom'][i]['address']
+        else:
+            uni, a = pt['universe'], addr
+        width = 2 if c['kind'] == 'level' and c['wide'] else 1
+        addr += width
+        src = S['levels'][0] if uni and o['universes'][uni - 1]['enabled'] else None
+        level = src[a - 1] if src is not None and 1 <= a <= 512 else None
+        if c['kind'] == 'switch':
+            if level is not None and not data_lost:
+                if level >= c['on_level']:
+                    S['out_on'][i] = True
+                elif level < c['off_level']:
+                    S['out_on'][i] = False
+            elif data_lost and c['loss'] in ('off', 'on'):
+                S['out_on'][i] = c['loss'] == 'on'
+            value = 1 if S['out_on'][i] else 0
+        else:
+            lv = level or 0
+            value = c['range_min'] + (c['range_max'] - c['range_min']) * lv // 255
+        why = 'no data' if level is None else 'loss' if data_lost else 'data'
+        test = -1
+        t = S['out_test'].get(i)
+        if t and t[1] > now:
+            test, value, why = t[0], t[0], 'test'
+        if S['all_off_until'] > now:
+            value, why = 0, 'all off'
+        ch = {'kind': c['kind'], 'kinds': ['switch'], 'driver': 'gpio', 'value': value, 'target': value, 'why': why,
+              'test': test, 'test_left_ms': int((t[1] - now) * 1000) if test >= 0 else 0,
+              'universe': uni, 'address': a if uni else 0}
+        if uni:
+            ch['level'] = level or 0
+        chans.append(ch)
+    return {'ok': True, 'count': NOUT, 'footprint': addr - pt['start'], 'update_hold': False,
+            'all_off': S['all_off_until'] > now,
+            'universes': [{'enabled': u['enabled'], 'data': 'lost' if data_lost else 'live'} for u in o['universes']],
+            'channels': chans}
+
+
 def merge(dst, src):
     for k, v in src.items():
         if isinstance(v, dict) and isinstance(dst.get(k), dict):
@@ -786,6 +861,22 @@ class H(SimpleHTTPRequestHandler):
                     if n in lp:
                         raise Err(400, 'A port cannot take its own DMX input')
                     b[f'port{n}']['local_inputs'] = sorted(set(lp))
+            if 'outputs' in b:
+                ob = b.pop('outputs')
+                for i, c in enumerate((ob.get('channels') or [])[:NOUT]):
+                    if c.get('kind') == 'switch' and c.get('off_level', 0) >= c.get('on_level', 1):
+                        raise Err(400, f'Output {i + 1}: the off level must be below the on level')
+                    cfg['outputs']['channels'][i].update(c)
+                for k, u in enumerate((ob.get('universes') or [])[:4]):
+                    cfg['outputs']['universes'][k].update(u)
+                if 'patch' in ob:
+                    pt = ob['patch']
+                    cu = pt.pop('custom', None)
+                    cfg['outputs']['patch'].update(pt)
+                    if cu:
+                        cfg['outputs']['patch']['custom'] = cu[:NOUT]
+                if 'surge_ms' in ob:
+                    cfg['outputs']['surge_ms'] = ob['surge_ms']
             merge(cfg, b)
             for n in range(1, NP + 1):
                 pc = cfg[f'port{n}']
@@ -794,6 +885,24 @@ class H(SimpleHTTPRequestHandler):
             log('I', 'config', 'Configuration saved')
             return {'status': 'ok'}
 
+        if p.startswith('/api/outputs'):
+            if not NOUT:
+                raise Err(404, 'This unit has no outputs')
+            if p == '/api/outputs':
+                return outputs_status()
+            if p == '/api/outputs/test':
+                ch = int(b.get('channel', 0)) - 1
+                if not 0 <= ch < NOUT:
+                    raise Err(400, 'channel: 1 to 16')
+                if b.get('release'):
+                    S['out_test'].pop(ch, None)
+                else:
+                    S['out_test'][ch] = (int(b.get('value', 0)), time.time() + 30)
+                return {'ok': True}
+            if p == '/api/outputs/all-off':
+                S['all_off_until'] = time.time() + 30 if b.get('on') else 0
+                return {'ok': True}
+            raise Err(404, 'Not found')
         if p == '/api/network/status':
             return network_status()
         if p == '/api/network/sources':

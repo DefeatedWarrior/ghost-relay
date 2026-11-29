@@ -852,9 +852,62 @@ static void test_cancel_merge_again(void)
     CHECK_EQ(out[0], 7);            /* the other port is its own */
 }
 
+/* ---- Output universe slots (after the DMX ports) ------------------------ */
+
+static esp_err_t push_wired(uint8_t slot, uint8_t prio, const uint8_t *data)
+{
+    merge_input_t in = {
+        .protocol = SOURCE_PROTOCOL_DMX_IN, .source_ip = 1, .priority = prio,
+        .start_code = 0x00, .data = data, .length = 512,
+    };
+    return merge_engine_push(slot, &in);
+}
+
+static void test_output_slot_exists_once_configured(void)
+{
+    uint8_t slot = MERGE_SLOT_OUTPUT(1);
+    CHECK_EQ(slot, CONFIG_DMX_PORTS + 1);
+    CHECK_EQ(push_artnet(slot, IP(2, 0, 0, 1), fill(50), 512), ESP_ERR_INVALID_ARG);
+    CHECK_EQ(merge_engine_get_output(slot, out), ESP_ERR_INVALID_ARG);
+    CHECK(!merge_engine_is_output_active(slot));
+    CHECK_EQ(merge_engine_config(slot, MERGE_MODE_HTP, 3000), ESP_OK);
+    CHECK_EQ(push_artnet(slot, IP(2, 0, 0, 1), fill(50), 512), ESP_OK);
+    CHECK_EQ(merge_engine_get_output(slot, out), ESP_OK);
+    CHECK_EQ(out[0], 50);
+    CHECK(merge_engine_is_output_active(slot));
+    CHECK_EQ(merge_engine_config(MERGE_SLOTS + 1, MERGE_MODE_HTP, 3000), ESP_ERR_INVALID_ARG);
+}
+
+static void test_wired_precedence(void)
+{
+    uint8_t slot = MERGE_SLOT_OUTPUT(2);
+    merge_engine_config(slot, MERGE_MODE_HTP, 3000);
+    /* wired first: beats sACN at 200 even when lower */
+    push_sacn(slot, CID_A, 200, 1, fill(200), 512);
+    push_wired(slot, MERGE_WIRED_FIRST_PRIORITY, fill(10));
+    merge_engine_get_output(slot, out);
+    CHECK_EQ(out[0], 10);
+    /* network first: Art-Net (100) wins over wired at 1 */
+    reset();
+    merge_engine_config(slot, MERGE_MODE_HTP, 3000);
+    push_wired(slot, MERGE_NETWORK_FIRST_PRIORITY, fill(250));
+    push_artnet(slot, IP(2, 0, 0, 1), fill(20), 512);
+    merge_engine_get_output(slot, out);
+    CHECK_EQ(out[0], 20);
+    /* highest wins: same priority as Art-Net, HTP */
+    reset();
+    merge_engine_config(slot, MERGE_MODE_HTP, 3000);
+    push_wired(slot, MERGE_ARTNET_PRIORITY, fill(90));
+    push_artnet(slot, IP(2, 0, 0, 1), fill(20), 512);
+    merge_engine_get_output(slot, out);
+    CHECK_EQ(out[0], 90);
+}
+
 int main(void)
 {
     RUN(test_invalid_args);
+    RUN(test_output_slot_exists_once_configured);
+    RUN(test_wired_precedence);
     RUN(test_no_source_is_zero);
     RUN(test_short_frame_zero_fills);
     RUN(test_alternate_start_code_ignored);

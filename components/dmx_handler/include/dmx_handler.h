@@ -17,7 +17,7 @@ extern "C" {
  * @brief DMX512 / RDM port driver (built on esp_dmx)
  *
  * The number of ports and their UARTs / pins come from board.h
- * (ESP-NODE-2RDM: port 1 UART1 TX17 RX16 DIR39, port 2 UART2 TX15 RX18 DIR40).
+ * (relay8-pico: port 1 on UART1, TX 25, RX 26, DIR 27).
  *
  * Output ports run one task each that, every frame, asks the registered
  * frame source (normally the merge engine) for fresh data and transmits it,
@@ -141,6 +141,24 @@ typedef void (*rdm_discovery_callback_t)(uint8_t port, uint8_t device_count, boo
 typedef bool (*dmx_frame_source_t)(uint8_t port, uint8_t *data, void *user_data);
 /** RDM responder identify state changed */
 typedef void (*dmx_identify_callback_t)(uint8_t port, bool identify, void *user_data);
+
+/**
+ * What an RDM responder port says it is (used at the next port start).
+ * Relay units: footprint = the output patch's footprint, product category
+ * power control. NULL: one 512-slot "Full universe" personality, category
+ * data (a plain DMX node).
+ */
+typedef struct {
+    uint16_t footprint;            /* 1..512 */
+    char description[33];          /* the personality's name */
+    uint16_t product_category;     /* RDM_PRODUCT_CATEGORY_* */
+    uint16_t start_address;        /* 1..(513 - footprint) */
+} dmx_responder_info_t;
+void dmx_handler_set_responder_info(const dmx_responder_info_t *info);
+/** DMX start address of an RDM responder port (an RDM controller may have
+ *  changed it); 0 if the port is not a running responder */
+uint16_t dmx_handler_get_start_address(uint8_t port);
+esp_err_t dmx_handler_set_start_address(uint8_t port, uint16_t address);
 
 esp_err_t dmx_handler_init(void);
 esp_err_t dmx_handler_deinit(void);

@@ -16,6 +16,33 @@ load even on a board with PSRAM.
 
 No run-time figures yet: nothing has run on relay hardware.
 
+## Stage 1, relay output (29 November 2026, not committed yet)
+
+Ghost Relay 0.1.0 with Stage 1. Compiled only: nothing has run on hardware.
+No compiler warnings in any build. `make -C tests/host test` passed 362
+tests in 18 suites. Each fuzzer ran 30 s with no crash (`fuzz_artnet`
+9.5 M runs, `fuzz_sacn` 11.0 M, `fuzz_config` 23 k, with builds running),
+plus a new `outputs.json` config seed.
+
+| Build | App image | App slot | Slot free | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|---|---|
+| `relay8-pico` | 1,235,552 B | 1,835,008 B | 599,456 B (33%) | 72,820 B used, 107,916 B left (40.3%) | 108,486 B used, 22,586 B left (82.8%) |
+| `relay8-pico-minimal` | 1,156,912 B | 1,835,008 B | 678,096 B (37%) | 63,892 B used, 116,844 B left (35.4%) | 104,978 B used, 26,094 B left (80.1%) |
+| `esp32-devkitc` | 1,290,816 B | 1,835,008 B | 544,192 B (30%) | 76,548 B used, 104,188 B left (42.4%) | 114,954 B used, 16,118 B left (87.7%) |
+| `esp32-devkitc-minimal` | 1,161,824 B | 1,835,008 B | 673,184 B (37%) | 66,804 B used, 113,932 B left (37.0%) | 104,978 B used, 26,094 B left (80.1%) |
+| `esp32s3-devkitc` | 1,236,704 B | 1,703,936 B | 467,232 B (27%) | 161,055 B used, 184,801 B left (46.6%) | n/a (S3 D/IRAM shared) |
+| `esp32s3-devkitc-minimal` | 1,155,456 B | 1,703,936 B | 548,480 B (32%) | 148,115 B used, 197,741 B left (42.8%) | n/a (S3 D/IRAM shared) |
+
+Against Stage 0, `relay8-pico` grows 27.6 KB of flash and only 148 B of
+IRAM (the panic hook and the GPIO safe-off). Static DRAM *falls* by 5.2 KB
+(14.6 KB on `esp32-devkitc`) because the merge engine now allocates its
+per-slot contexts (about 9.6 KB each) on the heap, and only for slots in
+use: DMX ports that can output, plus each enabled output universe. So on
+`relay8-pico` the heap pays about 9.6 KB per enabled output universe (one
+by default) and nothing for its receive-only DMX port. Free heap and its
+low-water mark under load still need measuring on the bench
+([`BENCH-STAGE1.md`](BENCH-STAGE1.md), 7.1).
+
 ## Stage 0, after the rename and `relay8-pico` (29 November 2026)
 
 Ghost Relay 0.1.0. Compiled only. No compiler warnings in any build (now

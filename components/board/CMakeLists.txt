@@ -1,3 +1,4 @@
-idf_component_register(SRCS "board_gpio.c"
+idf_component_register(SRCS "board_gpio.c" "board_hw.c"
                        INCLUDE_DIRS "include"
-                       PRIV_REQUIRES driver freertos)
+                       REQUIRES esp_hw_support hal
+                       PRIV_REQUIRES driver freertos log)

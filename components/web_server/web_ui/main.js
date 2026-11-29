@@ -1,7 +1,8 @@
 /**
  * Ghost Relay web UI: one page, no libraries.
  *
- * Node mode:   Overview, Ports, Network, RDM, Scenes, Tools, System.
+ * Node mode:   Overview, Outputs (relay units), Ports, Network, RDM, Scenes,
+ *              Tools, System.
  * Tester mode: Tester (per port: send / receive / RDM, plus the cable test),
  *              Network, System. Chosen by the firmware at start-up
  *              (/api/system/info -> tester.enabled); switching restarts it.
@@ -71,6 +72,7 @@ const ICONS = {
     network: '<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a14.5 14.5 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/>',
     rdm: '<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>',
     scenes: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5M16 4v5"/>',
+    outputs: '<rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="16" cy="12" r="2.6"/>',
     tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L3 17.8V21h3.2l6.3-6.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
     system: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
@@ -80,6 +82,7 @@ const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC
 const PAGES = [
     { id: 'overview', label: 'Overview', node: true },
     { id: 'tester', label: 'Tester', tester: true },
+    { id: 'outputs', label: 'Outputs', node: true, feature: 'outputs' },
     { id: 'ports', label: 'Ports', node: true },
     { id: 'network', label: 'Network', node: true, tester: true },
     { id: 'rdm', label: 'RDM', node: true, feature: 'rdm' },
@@ -96,6 +99,12 @@ const MERGES = [
     [0, 'HTP: highest level wins'], [1, 'LTP: latest change wins'], [2, 'Last source to send wins'],
     [3, 'Backup: primary, then backup address'], [4, 'No merge: first source only'],
 ];
+const OUT_FROM = [['both', 'Wired DMX and network'], ['wired', 'Wired DMX only'], ['network', 'Network only']];
+const OUT_PREC = [['highest', 'Highest level wins'], ['wired', 'Wired first, network when it stops'],
+    ['network', 'Network first, wired when it stops']];
+const OUT_LOSS = [['off', 'Off'], ['stay', 'Stay as it is'], ['on', 'On (full)'], ['value', 'Go to a value']];
+const OUT_WHY = { 'no data': 'no data yet', data: 'following data', loss: 'data lost', test: 'web test', 'all off': 'all off' };
+const OUT_UNIVERSES = 4;
 const RULE_TYPES = [['patch', 'Patch'], ['limit', 'Limit'], ['park', 'Park']];
 const RULES_MAX = 8;
 const SEND_LIST_MAX = 4;   /* input port unicast addresses (config CONFIG_SEND_LIST_MAX) */
@@ -598,8 +607,12 @@ const app = {
             ethernet: dflt('ethernet', true), sacn: dflt('sacn', true), rdm: dflt('rdm', true),
             scenes: dflt('scenes', true), dmx_tools: dflt('dmx_tools', true), web_log: dflt('web_log', true),
             mdns: dflt('mdns', true), tester: dflt('tester', false),
+            outputs: (parseInt(info.outputs) || 0) > 0,
         };
         this.nports = Math.min(4, Math.max(1, parseInt(info.ports) || 2));
+        this.nouts = Math.min(16, Math.max(0, parseInt(info.outputs) || 0));
+        /* modes each port may run (bit n = mode n); older firmware: all */
+        this.portModes = Array.isArray(info.port_modes) ? info.port_modes.map(m => parseInt(m) || 0) : [];
         this.tester = !!(info.tester && info.tester.enabled);
         this.renderSystemInfo(info);
     },
@@ -620,7 +633,7 @@ const app = {
         const chip = $('modeChip');
         chip.hidden = !this.tester;
         chip.className = 'chip accent';
-        setText('brandSub', this.tester ? 'DMX tester' : 'Art-Net / sACN node');
+        setText('brandSub', this.tester ? 'DMX tester' : this.has('outputs') ? 'DMX relay unit' : 'Art-Net / sACN node');
         if (!this.has('ethernet')) {
             setText('modeAutoHelp', 'Your saved Wi-Fi networks, otherwise the node\'s own access point.');
             setText('modeWifiHelp', 'Joins your saved Wi-Fi networks. The access point only comes on as a rescue.');
@@ -666,6 +679,7 @@ const app = {
 
     onPageShow(page) {
         if (page === 'system') { this.loadCrash(); this.loadHealth(); if (this.has('web_log')) this.startLog(); } else { this.stopLog(); }
+        if (page === 'outputs') { this.fillOutputs(); this.loadOutputs(); }
         if (page === 'scenes') this.loadScenes();
         if (page === 'rdm') this.loadRdmDevices();
         if (page === 'tools') { this.loadTests(); this.loadSelfTest(); }
@@ -686,6 +700,7 @@ const app = {
             if (this.page === 'tester' || n % 3 === 0) this.loadTester();
             if (this.page === 'tester') this.loadChannels();
         }
+        if (!this.tester && this.page === 'outputs') this.loadOutputs();
         if (n % 2 === 0) this.pollStatus();
         if (n % 2 === 1 && Date.now() - this.lastFrameAt > 3000) this.pollDmx();
         if (n % 2 === 1 && !this.tester && this.page === 'overview') this.loadSources();
@@ -813,6 +828,7 @@ const app = {
                 if (pc) this.fillPortForm(n, pc);
             }
             this.fillSceneSelects();
+            if (this.has('outputs')) this.fillOutputs();
         }
     },
 
@@ -1470,13 +1486,18 @@ const app = {
 
     buildPortForms() {
         const opts = (list, sel) => list.map(([v, t]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${t}</option>`).join('');
-        const modes = [[0, 'Disabled'], [1, 'DMX output'], [2, 'DMX input']];
-        if (this.has('rdm')) modes.push([3, 'RDM controller'], [4, 'RDM responder']);
+        const allModes = [[0, 'Disabled'], [1, 'DMX output'], [2, 'DMX input']];
+        if (this.has('rdm')) allModes.push([3, 'RDM controller'], [4, 'RDM responder']);
+        /* a port wired as a passive DMX thru can only receive */
+        const modesFor = n => {
+            const m = this.portModes[n - 1];
+            return m ? allModes.filter(([v]) => m & (1 << v)) : allModes;
+        };
         $('portForms').innerHTML = this.portList().map(n => `
             <div class="card">
                 <div class="card-head"><h2>Port ${n}</h2></div>
                 <form id="portForm${n}" onsubmit="return app.savePort(event, ${n})">
-                    <div class="field"><label>Mode</label><select name="mode" onchange="app.portModeChanged(this.form)">${opts(modes, 1)}</select>
+                    <div class="field"><label>Mode</label><select name="mode" onchange="app.portModeChanged(this.form)">${opts(modesFor(n), modesFor(n).some(([v]) => v === 1) ? 1 : modesFor(n)[0][0])}</select>
                         <small class="help" data-mode-help></small></div>
                     <div class="fields two">
                         <div class="field"><label>Art-Net Port-Address</label>
@@ -1542,7 +1563,8 @@ const app = {
                             <div class="field"><label>Send to</label><select name="send_to" onchange="app.sendToChanged(this.form)">
                                 <option value="all">Everyone (broadcast / multicast)</option>
                                 <option value="nodes">Art-Net nodes on this universe</option>
-                                <option value="list">These addresses</option></select>
+                                <option value="list">These addresses</option>
+                                <option value="none">Nobody (only the outputs here use it)</option></select>
                                 <small class="help" data-send-help></small></div>
                             <div class="field" data-send-list><label>Addresses</label>
                                 <input type="text" name="send_list" placeholder="10.0.0.20, 10.0.0.21" autocomplete="off" spellcheck="false">
@@ -1615,6 +1637,7 @@ const app = {
             all: 'Every device on the network gets it. On Wi-Fi the access point may hold broadcast and multicast back by a few hundred ms and never resends a lost one: pick unicast there.',
             nodes: `Art-Net goes only to the nodes that answer ArtPoll with an output on this universe, as Art-Net 4 asks (everyone while none answer).${sacn}`,
             list: 'Only these devices get it, unicast: the reliable choice on Wi-Fi.',
+            none: 'Nothing goes on the network. The levels still drive this unit\'s outputs.',
         }[sel.value] || '');
     },
 
@@ -1824,6 +1847,236 @@ const app = {
         try {
             await this.post('/api/config', body);
             this.toast('Merge settings saved', 'success');
+        } catch (_) { /* toast shown */ }
+        return false;
+    },
+
+    // ------------------------------------------------------------------------
+    // Outputs (relays and other output drivers)
+    // ------------------------------------------------------------------------
+
+    outStatus: null,
+    outBuiltFor: -1,
+
+    outName(i) {
+        const c = this.config && this.config.outputs && this.config.outputs.channels;
+        return (c && c[i] && c[i].name) || `Output ${i + 1}`;
+    },
+
+    buildOutTiles(n) {
+        $('outTiles').innerHTML = Array.from({ length: n }, (_, i) => `
+            <div class="tile out-tile" id="outTile${i}">
+                <div class="tile-label"><span data-name></span></div>
+                <div class="tile-value" data-value>--</div>
+                <div class="tile-sub" data-sub></div>
+                <div class="btn-row" data-switch>
+                    <button type="button" class="btn sm" onclick="app.outTest(${i}, 1)">On</button>
+                    <button type="button" class="btn sm" onclick="app.outTest(${i}, 0)">Off</button>
+                    <button type="button" class="btn sm" data-release hidden onclick="app.outTest(${i}, -1)">Release</button>
+                </div>
+                <div data-level hidden>
+                    <input type="range" min="0" max="100" value="0" aria-label="Test level" onchange="app.outTest(${i}, Math.round(this.value * 655.35))">
+                    <div class="btn-row"><button type="button" class="btn sm" data-release hidden onclick="app.outTest(${i}, -1)">Release</button></div>
+                </div>
+            </div>`).join('');
+        this.outBuiltFor = n;
+    },
+
+    async loadOutputs() {
+        if (this.busy.outputs) return;
+        this.busy.outputs = true;
+        try {
+            this.renderOutputs(await this.api('/api/outputs', { quiet: true }));
+        } catch (_) { /* shown on the next good poll */ } finally {
+            this.busy.outputs = false;
+        }
+    },
+
+    renderOutputs(d) {
+        const first = !this.outStatus;
+        this.outStatus = d;
+        const chs = d.channels || [];
+        if (first) this.fillOutputs();   /* now the kinds each driver can do are known */
+        if (this.outBuiltFor !== chs.length) this.buildOutTiles(chs.length);
+        const note = $('outNote');
+        const problems = [];
+        if (d.ok === false) problems.push(`Output driver problem: ${d.problem || 'unknown'}. The outputs are held off.`);
+        if (d.update_hold) problems.push('A firmware update is running: every output is off until the restart.');
+        note.hidden = !problems.length;
+        setText(note, problems.join(' '));
+        const btn = $('outAllOffBtn');
+        btn.textContent = d.all_off ? 'Release all off' : 'All off for 30 s';
+        btn.classList.toggle('danger', !d.all_off);
+        chs.forEach((c, i) => {
+            const t = $('outTile' + i);
+            if (!t) return;
+            const sw = c.kind === 'switch';
+            const on = sw ? c.value > 0 : c.value > 0;
+            t.classList.toggle('on', on);
+            t.classList.toggle('test', c.why === 'test');
+            setText(t.querySelector('[data-name]'), `${i + 1}. ${this.outName(i)}`);
+            let v = sw ? (c.value ? 'ON' : 'OFF') : `${Math.round(c.value / 655.35)}%`;
+            if (c.target !== c.value) v += sw ? (c.target ? ' → ON' : ' → OFF') : ` → ${Math.round(c.target / 655.35)}%`;
+            setText(t.querySelector('[data-value]'), v);
+            const where = c.universe ? `U${c.universe} @ ${c.address}${c.level !== undefined ? ` = ${c.level}` : ''}` : 'not patched';
+            let why = OUT_WHY[c.why] || c.why;
+            if (c.why === 'test' && c.test_left_ms) why += ` ${Math.ceil(c.test_left_ms / 1000)} s`;
+            setText(t.querySelector('[data-sub]'), `${why} · ${where}`);
+            t.querySelector('[data-switch]').hidden = !sw;
+            t.querySelector('[data-level]').hidden = sw;
+            t.querySelectorAll('[data-release]').forEach(b => { b.hidden = !(c.test >= 0); });
+        });
+    },
+
+    async outTest(i, value) {
+        try {
+            const body = value < 0 ? { channel: i + 1, release: true } : { channel: i + 1, value };
+            await this.post('/api/outputs/test', body);
+            if (value >= 0) this.toast(`${this.outName(i)}: test for 30 s`, 'warning');
+            this.loadOutputs();
+        } catch (_) { /* toast shown */ }
+    },
+
+    async outAllOff() {
+        const on = !(this.outStatus && this.outStatus.all_off);
+        try {
+            await this.post('/api/outputs/all-off', { on });
+            this.toast(on ? 'Every output off for 30 s' : 'Outputs follow the data again', on ? 'warning' : 'success');
+            this.loadOutputs();
+        } catch (_) { /* toast shown */ }
+    },
+
+    /** Fill the settings form from this.config.outputs */
+    fillOutputs() {
+        const o = this.config && this.config.outputs;
+        const f = $('outForm');
+        if (!o || !f) return;
+        const opts = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+        const uniOpts = sel => opts(Array.from({ length: OUT_UNIVERSES }, (_, k) => [k + 1, `Universe ${k + 1}`]), sel);
+        const p = o.patch || {};
+        f.elements.patch_mode.value = p.mode === 'custom' ? 'custom' : 'consecutive';
+        $('outPatchUni').innerHTML = uniOpts(p.universe || 1);
+        f.elements.patch_start.value = p.start || 1;
+        f.elements.surge_ms.value = o.surge_ms || 0;
+        const st = this.outStatus && this.outStatus.channels;
+        $('outChannels').innerHTML = (o.channels || []).map((c, i) => {
+            const cu = (p.custom || [])[i] || {};
+            const kinds = (st && st[i] && st[i].kinds) || ['switch', 'level'];
+            const num = (name, v, lo, hi) => `<input type="number" data-k="${name}" min="${lo}" max="${hi}" value="${v ?? ''}">`;
+            return `<tr data-ch="${i}">
+                <td>${i + 1}</td>
+                <td><input type="text" data-k="name" maxlength="23" value="${esc(c.name)}" placeholder="Output ${i + 1}"></td>
+                <td data-lv-col><select data-k="kind" onchange="app.outRowChanged(this)">${opts(kinds.map(k => [k, k === 'switch' ? 'Switch' : 'Level']), c.kind)}</select></td>
+                <td data-out-custom><select data-k="c_universe">${opts([[0, 'None'], ...Array.from({ length: OUT_UNIVERSES }, (_, k) => [k + 1, `${k + 1}`])], cu.universe ?? 0)}</select></td>
+                <td data-out-custom>${num('c_address', cu.address || 1, 1, 512)}</td>
+                <td data-sw>${num('on_level', c.on_level, 1, 255)}</td>
+                <td data-sw>${num('off_level', c.off_level, 0, 254)}</td>
+                <td data-sw>${num('min_ms', c.min_ms, 0, 60000)}</td>
+                <td data-lv data-lv-col><input type="checkbox" data-k="wide"${c.wide ? ' checked' : ''} aria-label="16-bit" onchange="app.outPatchChanged()"></td>
+                <td data-lv data-lv-col>${num('range_min', c.range_min, 0, 65535)}</td>
+                <td data-lv data-lv-col>${num('range_max', c.range_max, 0, 65535)}</td>
+                <td><select data-k="loss" onchange="app.outRowChanged(this)">${opts(OUT_LOSS, c.loss)}</select></td>
+                <td data-lv-col>${num('loss_value', c.loss_value, 0, 65535)}</td>
+            </tr>`;
+        }).join('');
+        const ports = this.portList();
+        $('outUniverses').innerHTML = (o.universes || []).slice(0, OUT_UNIVERSES).map((u, k) => `<tr data-u="${k}">
+                <td>${k + 1}</td>
+                <td><label class="switch"><input type="checkbox" data-k="enabled"${u.enabled ? ' checked' : ''} aria-label="Universe ${k + 1} on"><span></span></label></td>
+                <td><input type="number" data-k="artnet" min="0" max="32767" value="${u.artnet ?? 0}" title="${netSubUni(u.artnet)}"></td>
+                <td data-feature="sacn"><input type="number" data-k="sacn" min="1" max="63999" value="${u.sacn ?? k + 1}"></td>
+                <td><select data-k="protocol_mode">${opts(PROTOCOLS, u.protocol_mode ?? 4)}</select></td>
+                <td><select data-k="merge_mode">${opts(MERGES.filter(([v]) => v !== 3), u.merge_mode ?? 0)}</select></td>
+                <td><select data-k="from">${opts(OUT_FROM, u.from || 'both')}</select></td>
+                <td><select data-k="wired_port">${opts([[0, 'None'], ...ports.map(n => [n, `Port ${n}`])], u.wired_port ?? 0)}</select></td>
+                <td><select data-k="precedence">${opts(OUT_PREC, u.precedence || 'highest')}</select></td>
+            </tr>`).join('');
+        this.applyFeatures($('outForm'));
+        /* relays only: no kind to pick, no level columns */
+        const anyLevel = (o.channels || []).some((_, i) => !st || !st[i] || (st[i].kinds || []).includes('level'));
+        f.querySelectorAll('[data-lv-col]').forEach(e => { e.hidden = !anyLevel; });
+        $('outForm').querySelectorAll('tr[data-ch] select[data-k="kind"]').forEach(el => this.outRowChanged(el));
+        this.outPatchChanged();
+    },
+
+    outRowChanged(el) {
+        const tr = el.closest('tr');
+        const sw = tr.querySelector('[data-k="kind"]').value === 'switch';
+        tr.querySelectorAll('[data-sw] input').forEach(x => { x.disabled = !sw; });
+        tr.querySelectorAll('[data-lv] input').forEach(x => { x.disabled = sw; });
+        tr.querySelector('[data-k="loss_value"]').disabled = sw || tr.querySelector('[data-k="loss"]').value !== 'value';
+        const val = tr.querySelector('[data-k="loss"] option[value="value"]');
+        if (val) val.disabled = sw;
+        if (sw && tr.querySelector('[data-k="loss"]').value === 'value') tr.querySelector('[data-k="loss"]').value = 'off';
+        this.outPatchChanged();
+    },
+
+    /** Addresses the consecutive patch uses, shown under the start address */
+    outPatchChanged() {
+        const f = $('outForm');
+        if (!f) return;
+        const custom = f.elements.patch_mode.value === 'custom';
+        f.querySelectorAll('[data-out-consec]').forEach(e => { e.hidden = custom; });
+        f.querySelectorAll('[data-out-custom]').forEach(e => { e.hidden = !custom; });
+        let width = 0;
+        f.querySelectorAll('tr[data-ch]').forEach(tr => {
+            const lv = tr.querySelector('[data-k="kind"]').value === 'level';
+            width += lv && tr.querySelector('[data-k="wide"]').checked ? 2 : 1;
+        });
+        const start = parseInt(f.elements.patch_start.value) || 1;
+        const end = start + width - 1;
+        const help = $('outFootprint');
+        setText(help, end > 512 ? `Needs ${width} addresses: start at ${513 - width} or lower`
+            : `Uses ${width === 1 ? `address ${start}` : `addresses ${start}–${end}`} (RDM footprint ${width})`);
+        help.classList.toggle('bad', end > 512);
+    },
+
+    async saveOutputs(event) {
+        event.preventDefault();
+        const f = $('outForm');
+        const int = (el, d) => { const v = parseInt(el.value); return Number.isFinite(v) ? v : d; };
+        const custom = [];
+        const channels = [];
+        for (const tr of f.querySelectorAll('tr[data-ch]')) {
+            const i = parseInt(tr.dataset.ch);
+            const g = k => tr.querySelector(`[data-k="${k}"]`);
+            const c = {
+                name: g('name').value.trim(), kind: g('kind').value, loss: g('loss').value,
+                on_level: int(g('on_level'), 128), off_level: int(g('off_level'), 118), min_ms: int(g('min_ms'), 100),
+                wide: g('wide').checked, range_min: int(g('range_min'), 0), range_max: int(g('range_max'), 65535),
+                loss_value: int(g('loss_value'), 0),
+            };
+            if (c.kind === 'switch' && c.off_level >= c.on_level) {
+                this.toast(`Output ${i + 1}: "Off below" must be lower than "On at"`, 'error');
+                return false;
+            }
+            channels.push(c);
+            custom.push({ universe: int(g('c_universe'), 0), address: int(g('c_address'), 1) });
+        }
+        const universes = [...f.querySelectorAll('tr[data-u]')].map(tr => {
+            const g = k => tr.querySelector(`[data-k="${k}"]`);
+            const u = {
+                enabled: g('enabled').checked, artnet: int(g('artnet'), 0),
+                protocol_mode: int(g('protocol_mode'), 4), merge_mode: int(g('merge_mode'), 0),
+                from: g('from').value, wired_port: int(g('wired_port'), 0), precedence: g('precedence').value,
+            };
+            if (this.has('sacn')) u.sacn = int(g('sacn'), 1);
+            return u;
+        });
+        const body = {
+            outputs: {
+                surge_ms: int(f.elements.surge_ms, 0),
+                patch: {
+                    mode: f.elements.patch_mode.value, universe: int(f.elements.patch_universe, 1),
+                    start: int(f.elements.patch_start, 1), custom,
+                },
+                channels, universes,
+            },
+        };
+        try {
+            await this.post('/api/config', body);
+            this.toast('Outputs saved', 'success');
+            this.loadConfig();
         } catch (_) { /* toast shown */ }
         return false;
     },

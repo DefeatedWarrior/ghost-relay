@@ -26,7 +26,8 @@ INCLUDES := -Istubs -I. -Ithird_party/cJSON \
             -I$(COMP)/sacn_receiver/include \
             -I$(COMP)/port_rules/include \
             -I$(COMP)/source_monitor/include \
-            -I$(COMP)/network_manager
+            -I$(COMP)/network_manager \
+            -I$(COMP)/outputs/include
 
 WARN     := -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations
 SAN      := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
@@ -35,14 +36,16 @@ CFLAGS_F := -std=gnu11 -g -O1 $(WARN) -fno-omit-frame-pointer $(INCLUDES)
 
 CJSON    := third_party/cJSON/cJSON.c
 FAKES    := fakes.c
-CONFIG_C := $(COMP)/config_manager/config_manager.c
-MERGE_C  := $(COMP)/merge_engine/merge_engine.c
+CONFIG_C := $(COMP)/config_manager/config_manager.c $(COMP)/outputs/output_engine.c $(COMP)/board/board_hw.c
+MERGE_C  := $(COMP)/merge_engine/merge_engine.c $(COMP)/board/board_hw.c
 RULES_C  := $(COMP)/port_rules/port_rules.c
 SRCMON_C := $(COMP)/source_monitor/source_monitor.c
 DNS_C    := $(COMP)/network_manager/dns_reply.c
 ETHW_C   := $(COMP)/network_manager/eth_watch.c
 FWTAG_C  := $(COMP)/web_server/fw_tag.c
 STREAM_C := $(COMP)/web_server/web_stream.c
+OUTPUTS_C := $(COMP)/outputs/output_engine.c
+BOARD_C  := $(COMP)/board/board_hw.c
 # esp_dmx's receive path gets its own stubs, and is vendored code, so no -Werror.
 # It reads RDM fields unaligned on purpose (Xtensa allows it): no alignment check
 DMX_SRC  := $(COMP)/esp_dmx/src
@@ -63,14 +66,14 @@ HANDLER_C := $(COMP)/dmx_handler/dmx_handler.c
 CFLAGS_H := -std=gnu11 -g -O1 -Wall -Wno-unknown-pragmas -Wno-format $(SAN) -fno-sanitize=alignment $(AUTO_INIT) \
             -Istubs_handler -Istubs_rdm -Istubs_dmx -Istubs -I$(DMX_SRC) -I. \
             -I$(COMP)/dmx_handler -I$(COMP)/dmx_handler/include -I$(COMP)/board/include \
-            -I$(COMP)/config_manager/include -include stubs/sdkconfig.h -include handler_host.h
+            -I$(COMP)/config_manager/include -I$(COMP)/outputs/include -include stubs/sdkconfig.h -include handler_host.h
 
 # test_rdm_bridge: the real rdm_bridge.c, dmx_handler and Art-Net faked.
 BRIDGE_C := $(COMP)/rdm_bridge/rdm_bridge.c
 CFLAGS_B := $(CFLAGS_H) -Istubs_bridge -I$(COMP)/rdm_bridge -I$(COMP)/rdm_bridge/include \
             -I$(COMP)/artnet_receiver/include
 
-TESTS    := test_artnet test_sacn test_merge test_config test_rules test_srcmon test_dns test_eth_watch test_fwtag test_webstream test_dmx_rx test_dmx_rdm test_dmx_handler test_rdm_bridge
+TESTS    := test_outputs test_boards test_boards_relay8 test_relay8 test_artnet test_sacn test_merge test_config test_rules test_srcmon test_dns test_eth_watch test_fwtag test_webstream test_dmx_rx test_dmx_rdm test_dmx_handler test_rdm_bridge
 FUZZERS  := fuzz_artnet fuzz_sacn fuzz_config
 HDRS     := $(wildcard stubs/*.h stubs/*/*.h) fakes.h test.h packets.h
 
@@ -78,6 +81,19 @@ HDRS     := $(wildcard stubs/*.h stubs/*/*.h) fakes.h test.h packets.h
 all: test
 
 # ---- unit tests -------------------------------------------------------------
+
+$(BUILD)/test_outputs: test_outputs.c $(OUTPUTS_C) $(HDRS) $(COMP)/outputs/include/output_engine.h | $(BUILD)
+	$(CC) $(CFLAGS_T) -o $@ test_outputs.c $(OUTPUTS_C)
+
+$(BUILD)/test_relay8: test_relay8.c $(CONFIG_C) $(CJSON) $(FAKES) $(HDRS) stubs_relay8/sdkconfig.h | $(BUILD)
+	$(CC) -Istubs_relay8 $(CFLAGS_T) -o $@ test_relay8.c $(CONFIG_C) $(CJSON) $(FAKES)
+
+$(BUILD)/test_boards: test_boards.c $(BOARD_C) $(HDRS) $(wildcard $(COMP)/board/include/*.h $(COMP)/board/include/boards/*.h) | $(BUILD)
+	$(CC) $(CFLAGS_T) -o $@ test_boards.c $(BOARD_C) $(FAKES)
+
+# The same test built as relay8-pico (1 port, 8 relays): stubs_relay8 first
+$(BUILD)/test_boards_relay8: test_boards.c $(BOARD_C) $(HDRS) stubs_relay8/sdkconfig.h $(wildcard $(COMP)/board/include/*.h $(COMP)/board/include/boards/*.h) | $(BUILD)
+	$(CC) -Istubs_relay8 $(CFLAGS_T) -o $@ test_boards.c $(BOARD_C) $(FAKES)
 
 $(BUILD)/test_artnet: test_artnet.c $(COMP)/artnet_receiver/artnet_receiver.c $(FAKES) $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS_T) -o $@ test_artnet.c $(FAKES)
@@ -115,11 +131,11 @@ $(BUILD)/test_webstream: test_webstream.c $(STREAM_C) $(COMP)/web_server/web_str
 $(BUILD)/test_dmx_rdm: test_dmx_rdm.c $(RDM_SRC) $(wildcard $(DMX_SRC)/dmx/hal/*.c $(DMX_SRC)/*/include/*.h $(DMX_SRC)/dmx/hal/include/*.h stubs_rdm/*.h stubs_rdm/*/*.h stubs_dmx/*.h stubs_dmx/*/*.h) | $(BUILD)
 	$(CC) $(CFLAGS_R) -o $@ test_dmx_rdm.c $(RDM_SRC)
 
-$(BUILD)/test_dmx_handler: test_dmx_handler.c $(HANDLER_C) $(COMP)/dmx_handler/include/dmx_handler.h $(wildcard stubs_handler/*.h stubs_handler/*/*.h stubs_rdm/*/*.h) test.h | $(BUILD)
-	$(CC) $(CFLAGS_H) -o $@ test_dmx_handler.c
+$(BUILD)/test_dmx_handler: test_dmx_handler.c $(HANDLER_C) $(BOARD_C) $(COMP)/dmx_handler/include/dmx_handler.h $(wildcard stubs_handler/*.h stubs_handler/*/*.h stubs_rdm/*/*.h) test.h | $(BUILD)
+	$(CC) $(CFLAGS_H) -o $@ test_dmx_handler.c $(BOARD_C)
 
 $(BUILD)/test_rdm_bridge: test_rdm_bridge.c $(BRIDGE_C) $(COMP)/rdm_bridge/include/rdm_bridge.h $(wildcard stubs_bridge/*/*.h stubs_handler/*.h stubs_handler/*/*.h) test.h | $(BUILD)
-	$(CC) $(CFLAGS_B) -o $@ test_rdm_bridge.c
+	$(CC) $(CFLAGS_B) -o $@ test_rdm_bridge.c $(BOARD_C)
 
 # The fuzz harnesses with a plain main() that runs every file given to it:
 # replays the seed corpus under the unit-test compiler (no libFuzzer needed)

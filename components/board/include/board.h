@@ -20,7 +20,8 @@
  *   BOARD_ETH_SPI_HOST, BOARD_ETH_SCK_GPIO, BOARD_ETH_MOSI_GPIO,
  *   BOARD_ETH_MISO_GPIO, BOARD_ETH_CS_GPIO, BOARD_ETH_INT_GPIO
  * A board without a W5500 leaves all BOARD_ETH_* out and builds Wi-Fi only.
- * Everything else is optional; -1 means "not fitted".
+ * Everything else is optional; -1 means "not fitted". The firmware reads all
+ * of it through board_hw() (board_hw.h), never these macros.
  */
 
 #ifndef BOARD_H
@@ -31,10 +32,6 @@
 
 #if CONFIG_BOARD_RELAY8_PICO
 #include "boards/relay8_pico.h"
-#elif CONFIG_BOARD_ESP_NODE_2RDM
-#include "boards/esp_node_2rdm.h"
-#elif CONFIG_BOARD_GHOSTLIGHT_REV1
-#include "boards/ghostlight_rev1.h"
 #elif CONFIG_BOARD_ESP32_DEVKITC
 #include "boards/esp32_devkitc.h"
 #elif CONFIG_BOARD_ESP32S3_DEVKITC
@@ -58,16 +55,78 @@
 #error "The board header has BOARD_ETH_* pins: add select BOARD_HAS_W5500 to its Kconfig entry"
 #endif
 
+/* ---- Values the board headers use ------------------------------------- */
+
+/* Bit of one GPIO in BOARD_RESERVED_PINS / BOARD_STRAP_PINS */
+#define BOARD_PIN(n)            (1ULL << (n))
+
+/* DMX port modes (same numbers as dmx_mode_t in config_manager.h) */
+#define BOARD_MODE_DISABLED      0
+#define BOARD_MODE_OUTPUT        1
+#define BOARD_MODE_INPUT         2
+#define BOARD_MODE_RDM_MASTER    3
+#define BOARD_MODE_RDM_RESPONDER 4
+#define BOARD_MODE_BIT(m)        (1u << (m))
+#define BOARD_MODES_ALL          0x1F
+/* Never sends DMX frames: disabled, input, RDM responder */
+#define BOARD_MODES_RECEIVE      (BOARD_MODE_BIT(BOARD_MODE_DISABLED) | \
+                                  BOARD_MODE_BIT(BOARD_MODE_INPUT) | \
+                                  BOARD_MODE_BIT(BOARD_MODE_RDM_RESPONDER))
+
+/* Where an input port sends its DMX (same numbers as send_to_t) */
+#define BOARD_SEND_TO_ALL        0
+#define BOARD_SEND_TO_NONE       3
+
+/* Output drivers (board_hw.h: board_output_group_t.driver) */
+#define BOARD_RELAY_NONE         0
+#define BOARD_RELAY_GPIO         1   /* one GPIO per switch channel */
+
 /* ---- Optional fields: defaults ---------------------------------------- */
 
 #if BOARD_DMX_PORTS == 1
-#define BOARD_NONE_PER_PORT     { -1 }
+#define BOARD_PER_PORT(v)       { v }
 #elif BOARD_DMX_PORTS == 2
-#define BOARD_NONE_PER_PORT     { -1, -1 }
+#define BOARD_PER_PORT(v)       { v, v }
 #elif BOARD_DMX_PORTS == 3
-#define BOARD_NONE_PER_PORT     { -1, -1, -1 }
+#define BOARD_PER_PORT(v)       { v, v, v }
 #else
-#define BOARD_NONE_PER_PORT     { -1, -1, -1, -1 }
+#define BOARD_PER_PORT(v)       { v, v, v, v }
+#endif
+#define BOARD_NONE_PER_PORT     BOARD_PER_PORT(-1)
+
+/* DMX port modes allowed (BOARD_MODE_BIT of each), default mode, default
+ * send-to of an input port */
+#ifndef BOARD_DMX_MODES
+#define BOARD_DMX_MODES          BOARD_PER_PORT(BOARD_MODES_ALL)
+#endif
+#ifndef BOARD_DMX_DEFAULT_MODE
+#define BOARD_DMX_DEFAULT_MODE   BOARD_PER_PORT(BOARD_MODE_OUTPUT)
+#endif
+#ifndef BOARD_DMX_DEFAULT_SEND_TO
+#define BOARD_DMX_DEFAULT_SEND_TO BOARD_PER_PORT(BOARD_SEND_TO_ALL)
+#endif
+/* Outputs on GPIO pins (relays). BOARD_RELAY_GPIO_LIST: one pin per channel. */
+#ifndef BOARD_RELAY_DRIVER
+#define BOARD_RELAY_DRIVER       BOARD_RELAY_NONE
+#endif
+#ifndef BOARD_RELAY_COUNT
+#define BOARD_RELAY_COUNT        0
+#endif
+#ifndef BOARD_RELAY_GPIO_LIST
+#define BOARD_RELAY_GPIO_LIST    { -1 }
+#endif
+#ifndef BOARD_RELAY_ACTIVE_LOW
+#define BOARD_RELAY_ACTIVE_LOW   0
+#endif
+/* Pins nothing may claim (flash, PSRAM, console) and boot straps (warned) */
+#ifndef BOARD_RESERVED_PINS
+#define BOARD_RESERVED_PINS      0ULL
+#endif
+#ifndef BOARD_STRAP_PINS
+#define BOARD_STRAP_PINS         0ULL
+#endif
+#if BOARD_RELAY_COUNT < 0 || BOARD_RELAY_COUNT > 16
+#error "BOARD_RELAY_COUNT must be 0..16"
 #endif
 
 /* Per-port LED (active high) */

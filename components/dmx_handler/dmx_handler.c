@@ -20,6 +20,8 @@
 #include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "board_gpio.h"
+#include "board_hw.h"
+#include "esp_app_desc.h"
 #include "dmx/sniffer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,11 +42,8 @@
 static const char *TAG = "dmx_handler";
 
 /* Hardware mapping (board.h) */
-static const int8_t k_uart[DMX_PORT_MAX]    = BOARD_DMX_UART;
-static const int8_t k_tx_pin[DMX_PORT_MAX]  = BOARD_DMX_TX_GPIO;
-static const int8_t k_rx_pin[DMX_PORT_MAX]  = BOARD_DMX_RX_GPIO;
-static const int8_t k_dir_pin[DMX_PORT_MAX] = BOARD_DMX_DIR_GPIO;
-static const int8_t k_bias_pin[DMX_PORT_MAX] = BOARD_DMX_BIAS_GPIO;
+/* Port pins and UARTs: the hardware description (board_hw.h) */
+#define HW_PORT(i) (&board_hw()->dmx[(i)])
 
 /* Output tasks pull from the merge engine, which also logs there (all
  * sources lost, sync): 4 KB left 496 bytes free on the S3 */
@@ -129,6 +128,7 @@ typedef struct {
     dmx_disc_mode_t disc_mode;
     volatile bool tod_valid;        /* a discovery has completed since start */
     bool identify;
+    bool pins_ok;                   /* every pin claimed in the registry */
 
     dmx_rx_callback_t rx_cb;
     void *rx_ctx;
@@ -173,16 +173,45 @@ static inline uint32_t now_ms(void)
 // Driver install / tasks
 // ============================================================================
 
+static dmx_responder_info_t s_responder;
+static bool s_responder_set;
+
+void dmx_handler_set_responder_info(const dmx_responder_info_t *info)
+{
+    s_responder_set = info != NULL;
+    if (info) {
+        s_responder = *info;
+        s_responder.description[sizeof(s_responder.description) - 1] = '\0';
+    }
+}
+
+/* "Ghost Relay 0.1.0": the driver keeps the pointer */
+static char s_version_label[33];
+
 static esp_err_t install_driver(port_t *p)
 {
     dmx_config_t config = DMX_CONFIG_DEFAULT;
-    config.product_category = RDM_PRODUCT_CATEGORY_DATA;
-    config.software_version_label = "Ghost Relay";
+    bool relay = s_responder_set && p->mode == DMX_MODE_RDM_RESPONDER;
+    config.product_category = relay ? s_responder.product_category : RDM_PRODUCT_CATEGORY_DATA;
+    if (!s_version_label[0]) {
+        /* RDM labels are at most 32 characters: a long version is cut */
+        static const char prefix[] = "Ghost Relay ";
+        const char *v = esp_app_get_description()->version;
+        size_t n = strnlen(v, sizeof(s_version_label) - sizeof(prefix));
+        memcpy(s_version_label, prefix, sizeof(prefix) - 1);
+        memcpy(s_version_label + sizeof(prefix) - 1, v, n);
+        s_version_label[sizeof(prefix) - 1 + n] = '\0';
+    }
+    config.software_version_label = s_version_label;
 
     /* A personality is needed for RDM responder mode (DMX_START_ADDRESS etc.) */
     dmx_personality_t personalities[] = {
         {512, "Full universe"},
     };
+    if (relay) {
+        personalities[0].footprint = s_responder.footprint;
+        memcpy(personalities[0].description, s_responder.description, sizeof(personalities[0].description));
+    }
     int personality_count = (p->mode == DMX_MODE_RDM_RESPONDER) ? 1 : 0;
 
     if (!dmx_driver_install(p->dmx_num, &config,
@@ -198,6 +227,9 @@ static esp_err_t install_driver(port_t *p)
     }
     p->driver_installed = true;
     p->timing_dirty = true;
+    if (relay && s_responder.start_address >= 1 && dmx_get_start_address(p->dmx_num) != s_responder.start_address) {
+        dmx_set_start_address(p->dmx_num, s_responder.start_address);
+    }
     const rdm_uid_t *uid = rdm_uid_get(p->dmx_num);
     if (uid) {
         ESP_LOGI(TAG, "Port %u: driver installed (UART%d, UID " UIDSTR ")",
@@ -627,7 +659,7 @@ static void input_task(void *arg)
  * driving) read as idle instead of noise. */
 static void set_bias(const port_t *p, bool on)
 {
-    int pin = k_bias_pin[p->port_num - 1];
+    int pin = HW_PORT(p->port_num - 1)->bias;
     if (pin >= 0) {
         gpio_set_level(pin, on ? 1 : 0);
     }
@@ -707,10 +739,16 @@ esp_err_t dmx_handler_init(void)
     for (int i = 0; i < DMX_PORT_MAX; i++) {
         port_t *p = &s_dmx.ports[i];
         p->port_num = i + 1;
-        p->dmx_num = (dmx_port_t)k_uart[i];
-        p->tx_pin = k_tx_pin[i];
-        p->rx_pin = k_rx_pin[i];
-        p->dir_pin = k_dir_pin[i];
+        const board_dmx_port_t *hw = HW_PORT(i);
+        p->dmx_num = (dmx_port_t)hw->uart;
+        p->tx_pin = hw->tx;
+        p->rx_pin = hw->rx;
+        p->dir_pin = hw->dir;
+        /* A pin another driver has: the port stays off (configure refuses) */
+        p->pins_ok = board_pin_claim(hw->tx, "DMX") == ESP_OK &&
+                     board_pin_claim(hw->rx, "DMX") == ESP_OK &&
+                     board_pin_claim(hw->dir, "DMX") == ESP_OK &&
+                     board_pin_claim(hw->bias, "DMX") == ESP_OK;
         p->mode = DMX_MODE_DISABLED;
         p->timing = (dmx_output_timing_t){
             .rate_hz = CONFIG_DMX_RATE_DEFAULT, .break_us = CONFIG_DMX_BREAK_DEFAULT,
@@ -727,17 +765,17 @@ esp_err_t dmx_handler_init(void)
             return ESP_ERR_NO_MEM;
         }
         xEventGroupSetBits(p->disc_events, DISC_IDLE_BIT);
-        if (k_bias_pin[i] >= 0) {
-            gpio_reset_pin(k_bias_pin[i]);
-            gpio_set_direction(k_bias_pin[i], GPIO_MODE_OUTPUT);
-            gpio_set_level(k_bias_pin[i], 0);   /* no bias until a port drives the bus */
+        if (hw->bias >= 0 && p->pins_ok) {
+            gpio_reset_pin(hw->bias);
+            gpio_set_direction(hw->bias, GPIO_MODE_OUTPUT);
+            gpio_set_level(hw->bias, 0);   /* no bias until a port drives the bus */
         }
     }
 
     s_dmx.initialized = true;
     for (int i = 0; i < DMX_PORT_MAX; i++) {
-        ESP_LOGI(TAG, "Port %d: UART%d TX%d RX%d DIR%d", i + 1, k_uart[i], k_tx_pin[i],
-                 k_rx_pin[i], k_dir_pin[i]);
+        const board_dmx_port_t *hw = HW_PORT(i);
+        ESP_LOGI(TAG, "Port %d: UART%d TX%d RX%d DIR%d", i + 1, hw->uart, hw->tx, hw->rx, hw->dir);
     }
     return ESP_OK;
 }
@@ -781,6 +819,17 @@ esp_err_t dmx_handler_configure_port(uint8_t port, const port_config_t *config)
     }
     if (config->mode > DMX_MODE_RDM_RESPONDER) {
         return ESP_ERR_INVALID_ARG;
+    }
+    /* The last line of defence for boards whose port must never transmit
+     * (relay8-pico's passive thru): config_sanitize() already keeps to it */
+    if (!board_port_mode_allowed(port, config->mode)) {
+        ESP_LOGE(TAG, "Port %u: this board does not allow mode %d", port, (int)config->mode);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (!p->pins_ok && config->mode != DMX_MODE_DISABLED) {
+        ESP_LOGE(TAG, "Port %u: its pins are used by something else (%s)", port,
+                 board_pin_problem() ? board_pin_problem() : "?");
+        return ESP_ERR_INVALID_STATE;
     }
 
     xSemaphoreTake(s_dmx.state_mutex, portMAX_DELAY);
@@ -1845,6 +1894,22 @@ esp_err_t dmx_handler_register_discovery_callback(uint8_t port,
     p->disc_ctx = user_data;
     p->disc_cb = callback;
     return ESP_OK;
+}
+
+uint16_t dmx_handler_get_start_address(uint8_t port)
+{
+    port_t *p = get_port(port);
+    if (!p || p->mode != DMX_MODE_RDM_RESPONDER || !p->driver_installed) return 0;
+    uint16_t a = dmx_get_start_address(p->dmx_num);
+    return a == DMX_START_ADDRESS_NONE ? 0 : a;
+}
+
+esp_err_t dmx_handler_set_start_address(uint8_t port, uint16_t address)
+{
+    port_t *p = get_port(port);
+    if (!p || p->mode != DMX_MODE_RDM_RESPONDER || !p->driver_installed) return ESP_ERR_INVALID_STATE;
+    if (address < 1 || address > 512) return ESP_ERR_INVALID_ARG;
+    return dmx_set_start_address(p->dmx_num, address) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t dmx_handler_register_identify_callback(uint8_t port,

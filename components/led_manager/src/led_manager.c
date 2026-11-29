@@ -148,7 +148,7 @@ static void led_task(void *pvParameters) {
 
 esp_err_t led_manager_init(void) {
     ESP_LOGI(TAG, "Initializing LED Manager...");
-    if (LED_GPIO_PIN < 0) {
+    if (LED_GPIO_PIN < 0 || board_pin_claim(LED_GPIO_PIN, "status LED") != ESP_OK) {
         ESP_LOGI(TAG, "No status LED on this board");
         return ESP_OK;   /* every led_manager_* call is then a no-op */
     }

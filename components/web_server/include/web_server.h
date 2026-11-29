@@ -74,6 +74,12 @@ typedef struct {
     uint32_t (*identify_left)(void);       /**< seconds of identify left */
     const char *(*safe_mode)(void);        /**< why the DMX ports are off, NULL = normal */
     void (*leave_safe_mode)(void);         /**< start the DMX ports after all */
+    /* Outputs (relays etc.); NULL on a unit without outputs */
+    struct cJSON *(*outputs_status)(void);                 /**< caller frees */
+    esp_err_t (*outputs_test)(uint8_t ch, int32_t value);  /**< 0-based, -1 = release */
+    void (*outputs_all_off)(bool on);                      /**< 30 s, or release */
+    /** A firmware update starts (true: outputs off and held off) or failed (false) */
+    void (*update_started)(bool started);
 } web_server_hooks_t;
 
 /** @p hooks must stay valid (static) */

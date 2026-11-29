@@ -5,6 +5,7 @@
 #include "dmx_tools.h"
 #include "dmx_handler.h"
 #include "config_manager.h"
+#include "board_hw.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -51,6 +52,10 @@ esp_err_t dmx_test_start(uint8_t port, const dmx_test_t *test)
 {
     if (port < 1 || port > PORTS || !test || test->mode > DMX_TEST_LAST) {
         return ESP_ERR_INVALID_ARG;
+    }
+    /* A port wired as a passive thru (relay8-pico) must never send */
+    if (test->mode != DMX_TEST_OFF && !board_port_can_output(port)) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
     dmx_test_t t = *test;
     if (t.first < 1) t.first = 1;
@@ -351,6 +356,9 @@ esp_err_t dmx_selftest_start(uint8_t out_port, uint8_t in_port)
 {
     if (out_port < 1 || out_port > PORTS || in_port < 1 || in_port > PORTS || out_port == in_port) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (!board_port_can_output(out_port)) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
     if (!s_st.mutex) {
         s_st.mutex = xSemaphoreCreateMutex();

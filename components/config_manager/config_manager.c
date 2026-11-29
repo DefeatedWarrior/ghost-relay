@@ -116,9 +116,14 @@ static void default_names(char *ssid, size_t ssid_size, char *short_name, size_t
     if (short_name) snprintf(short_name, short_size, "GhostRelay-%02X%02X", mac[4], mac[5]);
 }
 
-static void port_defaults(port_config_t *p, uint16_t artnet, uint16_t sacn)
+_Static_assert(DMX_MODE_DISABLED == BOARD_MODE_DISABLED && DMX_MODE_OUTPUT == BOARD_MODE_OUTPUT &&
+               DMX_MODE_INPUT == BOARD_MODE_INPUT && DMX_MODE_RDM_MASTER == BOARD_MODE_RDM_MASTER &&
+               DMX_MODE_RDM_RESPONDER == BOARD_MODE_RDM_RESPONDER, "board.h mode numbers");
+_Static_assert(SEND_TO_ALL == BOARD_SEND_TO_ALL && SEND_TO_NONE == BOARD_SEND_TO_NONE, "board.h send-to numbers");
+
+static void port_defaults(port_config_t *p, int index, uint16_t artnet, uint16_t sacn)
 {
-    p->mode = DMX_MODE_OUTPUT;
+    p->mode = (dmx_mode_t)board_hw()->dmx[index].default_mode;
     p->universe_primary = artnet;
     p->universe_secondary = -1;
     p->universe_offset = 0;
@@ -138,9 +143,67 @@ static void port_defaults(port_config_t *p, uint16_t artnet, uint16_t sacn)
     p->rule_count = 0;
     p->local_inputs = 0;
     p->local_only = false;
-    p->send_to = SEND_TO_ALL;
+    p->send_to = board_hw()->dmx[index].default_send_to;
     p->send_count = 0;
     memset(p->send_list, 0, sizeof(p->send_list));
+}
+
+static const char *const k_from_names[] = {"both", "wired", "network"};
+static const char *const k_prec_names[] = {"highest", "wired", "network"};
+
+const char *config_out_from_name(uint8_t from)
+{
+    return from <= OUT_FROM_LAST ? k_from_names[from] : "both";
+}
+
+const char *config_out_prec_name(uint8_t prec)
+{
+    return prec <= OUT_PREC_LAST ? k_prec_names[prec] : "highest";
+}
+
+static int name_index(const char *const *names, int n, const char *s)
+{
+    for (int i = 0; s && i < n; i++) {
+        if (strcmp(s, names[i]) == 0) return i;
+    }
+    return -1;
+}
+
+/* The first input-capable DMX port, for wired DMX into the outputs (0 = none) */
+static uint8_t first_input_port(void)
+{
+    for (int p = 1; p <= CONFIG_DMX_PORTS; p++) {
+        if (board_port_mode_allowed(p, DMX_MODE_INPUT) || board_port_mode_allowed(p, DMX_MODE_RDM_RESPONDER)) {
+            return (uint8_t)p;
+        }
+    }
+    return 0;
+}
+
+/* Output universe n (1-based) defaults: Art-Net n-1, sACN n; universe 1 on
+ * when the board has outputs, taking wired DMX from the first input port */
+static void out_universe_defaults(out_universe_config_t *u, int n)
+{
+    memset(u, 0, sizeof(*u));
+    u->enabled = n == 1 && board_output_count() > 0;
+    u->from = OUT_FROM_BOTH;
+    u->wired_port = first_input_port();
+    u->precedence = OUT_PREC_HIGHEST;
+    u->protocol_mode = PROTOCOL_MERGE_BOTH;
+    u->merge_mode = MERGE_MODE_HTP;
+    u->artnet = (uint16_t)(n - 1);
+    u->sacn = (uint16_t)n;
+}
+
+static void outputs_defaults(config_t *c)
+{
+    output_engine_defaults(&c->outputs.engine, board_output_count());
+    memset(&c->outputs.patch, 0, sizeof(c->outputs.patch));
+    c->outputs.patch.mode = OUTPUT_PATCH_CONSECUTIVE;
+    c->outputs.patch.universe = 1;
+    c->outputs.patch.start = 1;
+    memset(c->outputs.name, 0, sizeof(c->outputs.name));
+    for (int n = 1; n <= OUTPUT_UNIVERSES_MAX; n++) out_universe_defaults(&c->outputs.universe[n - 1], n);
 }
 
 /* Port n defaults: Art-Net n-1 (0:0:n-1), sACN n */
@@ -149,7 +212,7 @@ static void port_defaults(port_config_t *p, uint16_t artnet, uint16_t sacn)
 
 static void tester_defaults(tester_port_config_t *t, int index)
 {
-    t->role = (index % 2 == 0) ? TESTER_ROLE_SEND : TESTER_ROLE_RECEIVE;
+    t->role = (index % 2 == 0 && board_port_can_output(index + 1)) ? TESTER_ROLE_SEND : TESTER_ROLE_RECEIVE;
     t->rate_hz = CONFIG_DMX_RATE_DEFAULT;
     t->break_us = CONFIG_DMX_BREAK_DEFAULT;
     t->mab_us = CONFIG_DMX_MAB_DEFAULT;
@@ -175,11 +238,12 @@ static void config_set_defaults_into(config_t *c)
 
     /* Common console convention: "Universe 1" = Art-Net 0:0:0 = sACN 1 */
     for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
-        port_defaults(&c->ports[i], DEF_ARTNET(i), DEF_SACN(i));
+        port_defaults(&c->ports[i], i, DEF_ARTNET(i), DEF_SACN(i));
     }
 
     c->merge.timeout_seconds = 3;
     c->merge.loss_behavior = LOSS_HOLD_LAST_LOOK;
+    outputs_defaults(c);
 
     default_names(c->network.ap_ssid, sizeof(c->network.ap_ssid),
                   c->node_info.short_name, sizeof(c->node_info.short_name));
@@ -256,7 +320,7 @@ static bool sanitize_rules(port_config_t *p)
     return changed;
 }
 
-static const char *const k_send_to_names[] = {"all", "nodes", "list"};
+static const char *const k_send_to_names[] = {"all", "nodes", "list", "none"};
 
 const char *config_send_to_name(uint8_t send_to)
 {
@@ -325,11 +389,11 @@ static bool sanitize_send(port_config_t *p)
     return changed;
 }
 
-static bool sanitize_port(port_config_t *p, uint16_t def_artnet, uint16_t def_sacn)
+static bool sanitize_port(port_config_t *p, int index, uint16_t def_artnet, uint16_t def_sacn)
 {
     bool changed = sanitize_rules(p);
     changed |= sanitize_send(p);
-    CLAMP_FIELD(p->mode, DMX_MODE_DISABLED, DMX_MODE_RDM_RESPONDER, DMX_MODE_OUTPUT);
+    CLAMP_FIELD(p->mode, DMX_MODE_DISABLED, DMX_MODE_RDM_RESPONDER, board_hw()->dmx[index].default_mode);
     CLAMP_FIELD(p->universe_primary, 0, CONFIG_ARTNET_UNIVERSE_MAX, def_artnet);
     CLAMP_FIELD(p->universe_secondary, -1, CONFIG_ARTNET_UNIVERSE_MAX, -1);
     CLAMP_FIELD(p->sacn_universe, CONFIG_SACN_UNIVERSE_MIN, CONFIG_SACN_UNIVERSE_MAX, def_sacn);
@@ -364,10 +428,18 @@ static bool sanitize_port(port_config_t *p, uint16_t def_artnet, uint16_t def_sa
         changed = true;
     }
 #endif
+    /* Modes the board does not allow (relay8-pico: the passive-thru port
+     * never sends DMX frames): an RDM controller becomes a responder, an
+     * output an input, else the board's default */
+    if (!board_port_mode_allowed(index + 1, p->mode)) {
+        dmx_mode_t m = p->mode == DMX_MODE_RDM_MASTER ? DMX_MODE_RDM_RESPONDER : DMX_MODE_INPUT;
+        p->mode = board_port_mode_allowed(index + 1, m) ? m : (dmx_mode_t)board_hw()->dmx[index].default_mode;
+        changed = true;
+    }
     return changed;
 }
 
-static bool sanitize_tester_port(tester_port_config_t *t)
+static bool sanitize_tester_port(tester_port_config_t *t, int index)
 {
     bool changed = false;
     CLAMP_FIELD(t->role, TESTER_ROLE_OFF, TESTER_ROLE_LAST, TESTER_ROLE_OFF);
@@ -378,6 +450,11 @@ static bool sanitize_tester_port(tester_port_config_t *t)
 #if !CONFIG_NODE_RDM
     if (t->role == TESTER_ROLE_RDM) { t->role = TESTER_ROLE_SEND; changed = true; }
 #endif
+    /* a port that may never transmit can only receive */
+    if ((t->role == TESTER_ROLE_SEND || t->role == TESTER_ROLE_RDM) && !board_port_can_output(index + 1)) {
+        t->role = TESTER_ROLE_RECEIVE;
+        changed = true;
+    }
     return changed;
 }
 
@@ -424,6 +501,50 @@ void config_tester_port_settings(const config_t *c, int port, port_config_t *out
 static void terminate(char *s, size_t size)
 {
     s[size - 1] = '\0';
+}
+
+static bool sanitize_outputs(config_t *c)
+{
+    bool changed = false;
+    uint8_t n = board_output_count();
+    if (c->outputs.engine.count != n) {
+        c->outputs.engine.count = n;   /* the hardware decides */
+        changed = true;
+    }
+    changed |= output_engine_sanitize(&c->outputs.engine);
+    changed |= output_patch_sanitize(&c->outputs.patch, &c->outputs.engine);
+    for (int i = 0; i < OUTPUT_MAX; i++) terminate(c->outputs.name[i], sizeof(c->outputs.name[i]));
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        out_universe_config_t *u = &c->outputs.universe[k];
+        CLAMP_FIELD(u->from, OUT_FROM_BOTH, OUT_FROM_LAST, OUT_FROM_BOTH);
+        CLAMP_FIELD(u->precedence, OUT_PREC_HIGHEST, OUT_PREC_LAST, OUT_PREC_HIGHEST);
+        CLAMP_FIELD(u->protocol_mode, PROTOCOL_ARTNET_ONLY, PROTOCOL_MERGE_BOTH, PROTOCOL_MERGE_BOTH);
+        CLAMP_FIELD(u->merge_mode, MERGE_MODE_HTP, MERGE_MODE_DISABLE, MERGE_MODE_HTP);
+        CLAMP_FIELD(u->artnet, 0, CONFIG_ARTNET_UNIVERSE_MAX, k);
+        CLAMP_FIELD(u->sacn, CONFIG_SACN_UNIVERSE_MIN, CONFIG_SACN_UNIVERSE_MAX, k + 1);
+        /* wired DMX: an input-capable port of this board, or none */
+        if (u->wired_port > CONFIG_DMX_PORTS ||
+            (u->wired_port && !board_port_mode_allowed(u->wired_port, DMX_MODE_INPUT) &&
+             !board_port_mode_allowed(u->wired_port, DMX_MODE_RDM_RESPONDER))) {
+            u->wired_port = 0;
+            changed = true;
+        }
+        if (u->from == OUT_FROM_WIRED && !u->wired_port) {
+            u->from = OUT_FROM_BOTH;
+            changed = true;
+        }
+#if !CONFIG_NODE_SACN
+        if (u->protocol_mode != PROTOCOL_ARTNET_ONLY) {
+            u->protocol_mode = PROTOCOL_ARTNET_ONLY;
+            changed = true;
+        }
+#endif
+        if (n == 0 && u->enabled) {
+            u->enabled = false;   /* no outputs on this board */
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 static bool is_hex(const char *s, size_t len)
@@ -492,8 +613,8 @@ bool config_sanitize(config_t *c)
 
     for (int i = 0; i < CONFIG_DMX_PORTS; i++) {
         port_config_t *p = &c->ports[i];
-        changed |= sanitize_port(p, DEF_ARTNET(i), DEF_SACN(i));
-        changed |= sanitize_tester_port(&c->tester.ports[i]);
+        changed |= sanitize_port(p, i, DEF_ARTNET(i), DEF_SACN(i));
+        changed |= sanitize_tester_port(&c->tester.ports[i], i);
         /* Routing: other ports on the board, never the port itself, and
          * the network stays on while no input is routed */
         uint8_t inputs = p->local_inputs & CONFIG_PORT_BITS & (uint8_t)~(1u << i);
@@ -512,6 +633,8 @@ bool config_sanitize(config_t *c)
         changed = true;
     }
 #endif
+
+    changed |= sanitize_outputs(c);
 
     CLAMP_FIELD(c->merge.timeout_seconds, 1, 60, 3);
     CLAMP_FIELD(c->merge.loss_behavior, LOSS_HOLD_LAST_LOOK, LOSS_LAST, LOSS_HOLD_LAST_LOOK);
@@ -899,6 +1022,131 @@ cJSON *config_port_to_json(const port_config_t *p)
     return port_to_json(p);
 }
 
+static cJSON *outputs_to_json(const config_t *c)
+{
+    cJSON *o = cJSON_CreateObject();
+    if (!o) return NULL;
+    const output_engine_config_t *e = &c->outputs.engine;
+    const output_patch_t *pt = &c->outputs.patch;
+    cJSON_AddNumberToObject(o, "count", e->count);
+    cJSON_AddNumberToObject(o, "surge_ms", e->surge_ms);
+    cJSON *patch = cJSON_AddObjectToObject(o, "patch");
+    if (patch) {
+        cJSON_AddStringToObject(patch, "mode", pt->mode == OUTPUT_PATCH_CUSTOM ? "custom" : "consecutive");
+        cJSON_AddNumberToObject(patch, "universe", pt->universe);
+        cJSON_AddNumberToObject(patch, "start", pt->start);
+        cJSON *cu = cJSON_AddArrayToObject(patch, "custom");
+        for (int i = 0; cu && i < e->count; i++) {
+            cJSON *x = cJSON_CreateObject();
+            if (!x) break;
+            cJSON_AddNumberToObject(x, "universe", pt->custom[i].universe);
+            cJSON_AddNumberToObject(x, "address", pt->custom[i].address);
+            cJSON_AddItemToArray(cu, x);
+        }
+    }
+    cJSON *chs = cJSON_AddArrayToObject(o, "channels");
+    for (int i = 0; chs && i < e->count; i++) {
+        const output_channel_config_t *ch = &e->ch[i];
+        cJSON *x = cJSON_CreateObject();
+        if (!x) break;
+        cJSON_AddStringToObject(x, "name", c->outputs.name[i]);
+        cJSON_AddStringToObject(x, "kind", output_kind_name(ch->kind));
+        cJSON_AddStringToObject(x, "loss", output_loss_name(ch->loss));
+        cJSON_AddNumberToObject(x, "on_level", ch->on_level);
+        cJSON_AddNumberToObject(x, "off_level", ch->off_level);
+        cJSON_AddNumberToObject(x, "min_ms", ch->min_ms);
+        cJSON_AddBoolToObject(x, "wide", ch->wide);
+        cJSON_AddNumberToObject(x, "range_min", ch->range_min);
+        cJSON_AddNumberToObject(x, "range_max", ch->range_max);
+        cJSON_AddNumberToObject(x, "loss_value", ch->loss_value);
+        cJSON_AddItemToArray(chs, x);
+    }
+    cJSON *us = cJSON_AddArrayToObject(o, "universes");
+    for (int k = 0; us && k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_universe_config_t *u = &c->outputs.universe[k];
+        cJSON *x = cJSON_CreateObject();
+        if (!x) break;
+        cJSON_AddBoolToObject(x, "enabled", u->enabled);
+        cJSON_AddNumberToObject(x, "artnet", u->artnet);
+        cJSON_AddNumberToObject(x, "sacn", u->sacn);
+        cJSON_AddNumberToObject(x, "protocol_mode", u->protocol_mode);
+        cJSON_AddNumberToObject(x, "merge_mode", u->merge_mode);
+        cJSON_AddStringToObject(x, "from", config_out_from_name(u->from));
+        cJSON_AddNumberToObject(x, "wired_port", u->wired_port);
+        cJSON_AddStringToObject(x, "precedence", config_out_prec_name(u->precedence));
+        cJSON_AddItemToArray(us, x);
+    }
+    return o;
+}
+
+/* "outputs" from JSON: partial documents change only what they name; the
+ * "channels", "custom" and "universes" lists go by position */
+static void outputs_from_json(const cJSON *o, config_t *c)
+{
+    if (!cJSON_IsObject(o)) return;
+    int v;
+    output_engine_config_t *e = &c->outputs.engine;
+    output_patch_t *pt = &c->outputs.patch;
+    if (json_get_int(o, "surge_ms", 0, OUTPUT_SURGE_MS_MAX, &v)) e->surge_ms = (uint16_t)v;
+    const cJSON *patch = cJSON_GetObjectItemCaseSensitive(o, "patch");
+    if (cJSON_IsObject(patch)) {
+        const cJSON *m = cJSON_GetObjectItemCaseSensitive(patch, "mode");
+        if (cJSON_IsString(m)) {
+            if (strcmp(m->valuestring, "custom") == 0) pt->mode = OUTPUT_PATCH_CUSTOM;
+            else if (strcmp(m->valuestring, "consecutive") == 0) pt->mode = OUTPUT_PATCH_CONSECUTIVE;
+        }
+        if (json_get_int(patch, "universe", 1, OUTPUT_UNIVERSES_MAX, &v)) pt->universe = (uint8_t)v;
+        if (json_get_int(patch, "start", 1, 512, &v)) pt->start = (uint16_t)v;
+        const cJSON *cu = cJSON_GetObjectItemCaseSensitive(patch, "custom");
+        int i = 0;
+        const cJSON *x;
+        cJSON_ArrayForEach(x, cu) {
+            if (i >= OUTPUT_MAX) break;
+            if (json_get_int(x, "universe", 0, OUTPUT_UNIVERSES_MAX, &v)) pt->custom[i].universe = (uint8_t)v;
+            if (json_get_int(x, "address", 0, 512, &v)) pt->custom[i].address = (uint16_t)v;
+            i++;
+        }
+    }
+    const cJSON *chs = cJSON_GetObjectItemCaseSensitive(o, "channels");
+    int i = 0;
+    const cJSON *x;
+    cJSON_ArrayForEach(x, chs) {
+        if (i >= OUTPUT_MAX) break;
+        output_channel_config_t *ch = &e->ch[i];
+        json_get_str(x, "name", c->outputs.name[i], sizeof(c->outputs.name[i]));
+        const cJSON *k = cJSON_GetObjectItemCaseSensitive(x, "kind");
+        if (cJSON_IsString(k) && output_kind_from_name(k->valuestring) >= 0) ch->kind = (uint8_t)output_kind_from_name(k->valuestring);
+        const cJSON *l = cJSON_GetObjectItemCaseSensitive(x, "loss");
+        if (cJSON_IsString(l) && output_loss_from_name(l->valuestring) >= 0) ch->loss = (uint8_t)output_loss_from_name(l->valuestring);
+        if (json_get_int(x, "on_level", 1, 255, &v)) ch->on_level = (uint8_t)v;
+        if (json_get_int(x, "off_level", 0, 254, &v)) ch->off_level = (uint8_t)v;
+        if (json_get_int(x, "min_ms", 0, OUTPUT_MIN_MS_MAX, &v)) ch->min_ms = (uint16_t)v;
+        json_get_bool(x, "wide", &ch->wide);
+        if (json_get_int(x, "range_min", 0, 65535, &v)) ch->range_min = (uint16_t)v;
+        if (json_get_int(x, "range_max", 0, 65535, &v)) ch->range_max = (uint16_t)v;
+        if (json_get_int(x, "loss_value", 0, 65535, &v)) ch->loss_value = (uint16_t)v;
+        i++;
+    }
+    const cJSON *us = cJSON_GetObjectItemCaseSensitive(o, "universes");
+    i = 0;
+    cJSON_ArrayForEach(x, us) {
+        if (i >= OUTPUT_UNIVERSES_MAX) break;
+        out_universe_config_t *u = &c->outputs.universe[i++];
+        json_get_bool(x, "enabled", &u->enabled);
+        if (json_get_int(x, "artnet", 0, CONFIG_ARTNET_UNIVERSE_MAX, &v)) u->artnet = (uint16_t)v;
+        if (json_get_int(x, "sacn", CONFIG_SACN_UNIVERSE_MIN, CONFIG_SACN_UNIVERSE_MAX, &v)) u->sacn = (uint16_t)v;
+        if (json_get_int(x, "protocol_mode", PROTOCOL_ARTNET_ONLY, PROTOCOL_MERGE_BOTH, &v)) u->protocol_mode = (uint8_t)v;
+        if (json_get_int(x, "merge_mode", MERGE_MODE_HTP, MERGE_MODE_DISABLE, &v)) u->merge_mode = (uint8_t)v;
+        if (json_get_int(x, "wired_port", 0, CONFIG_DMX_PORTS, &v)) u->wired_port = (uint8_t)v;
+        const cJSON *f = cJSON_GetObjectItemCaseSensitive(x, "from");
+        int k = cJSON_IsString(f) ? name_index(k_from_names, OUT_FROM_LAST + 1, f->valuestring) : -1;
+        if (k >= 0) u->from = (uint8_t)k;
+        const cJSON *pr = cJSON_GetObjectItemCaseSensitive(x, "precedence");
+        k = cJSON_IsString(pr) ? name_index(k_prec_names, OUT_PREC_LAST + 1, pr->valuestring) : -1;
+        if (k >= 0) u->precedence = (uint8_t)k;
+    }
+}
+
 static esp_err_t to_json(char **json_str)
 {
     *json_str = NULL;
@@ -951,6 +1199,9 @@ static esp_err_t to_json(char **json_str)
         cJSON_AddNumberToObject(merge, "timeout_seconds", g_config.merge.timeout_seconds);
         cJSON_AddNumberToObject(merge, "loss_behavior", g_config.merge.loss_behavior);
     }
+
+    cJSON *outs = outputs_to_json(&g_config);
+    if (outs) cJSON_AddItemToObject(root, "outputs", outs);
 
     cJSON *node_info = cJSON_AddObjectToObject(root, "node_info");
     if (node_info) {
@@ -1221,6 +1472,8 @@ static esp_err_t parse_json(const char *json_str, bool from_file)
         if (json_get_int(merge, "loss_behavior", LOSS_HOLD_LAST_LOOK, LOSS_LAST, &v)) c->merge.loss_behavior = v;
     }
 
+    outputs_from_json(cJSON_GetObjectItemCaseSensitive(root, "outputs"), c);
+
     const cJSON *node_info = cJSON_GetObjectItemCaseSensitive(root, "node_info");
     if (cJSON_IsObject(node_info)) {
         json_get_str(node_info, "short_name", c->node_info.short_name, sizeof(c->node_info.short_name));
@@ -1290,9 +1543,52 @@ const char *config_ap_password_problem(const char *pw)
     return NULL;
 }
 
+/* Output settings: refused as a whole rather than silently clamped where
+ * the user would not get what they asked for */
+static const char *outputs_problem(const cJSON *o)
+{
+    if (!o) return NULL;
+    if (!cJSON_IsObject(o)) return "outputs must be an object";
+    const cJSON *chs = cJSON_GetObjectItemCaseSensitive(o, "channels");
+    const cJSON *x;
+    config_t *cur = config_get();
+    int i = 0;
+    cJSON_ArrayForEach(x, chs) {
+        if (i >= OUTPUT_MAX) break;
+        output_channel_config_t ch = cur->outputs.engine.ch[i++];
+        const cJSON *on = cJSON_GetObjectItemCaseSensitive(x, "on_level");
+        const cJSON *off = cJSON_GetObjectItemCaseSensitive(x, "off_level");
+        if (on && (!cJSON_IsNumber(on) || on->valuedouble < 1 || on->valuedouble > 255)) return "The on level must be 1-255";
+        if (off && (!cJSON_IsNumber(off) || off->valuedouble < 0 || off->valuedouble > 254)) return "The off level must be 0-254";
+        if (on) ch.on_level = (uint8_t)on->valuedouble;
+        if (off) ch.off_level = (uint8_t)off->valuedouble;
+        const cJSON *k = cJSON_GetObjectItemCaseSensitive(x, "kind");
+        if (k && (!cJSON_IsString(k) || output_kind_from_name(k->valuestring) < 0)) return "Output kind must be \"switch\" or \"level\"";
+        if (k) ch.kind = (uint8_t)output_kind_from_name(k->valuestring);
+        const cJSON *l = cJSON_GetObjectItemCaseSensitive(x, "loss");
+        if (l && (!cJSON_IsString(l) || output_loss_from_name(l->valuestring) < 0)) return "Loss action must be \"off\", \"stay\", \"on\" or \"value\"";
+        const char *why = output_channel_problem(&ch);
+        if (why) return why;
+    }
+    const cJSON *us = cJSON_GetObjectItemCaseSensitive(o, "universes");
+    cJSON_ArrayForEach(x, us) {
+        const cJSON *f = cJSON_GetObjectItemCaseSensitive(x, "from");
+        if (f && (!cJSON_IsString(f) || name_index(k_from_names, OUT_FROM_LAST + 1, f->valuestring) < 0)) {
+            return "Input must be \"both\", \"wired\" or \"network\"";
+        }
+        const cJSON *pr = cJSON_GetObjectItemCaseSensitive(x, "precedence");
+        if (pr && (!cJSON_IsString(pr) || name_index(k_prec_names, OUT_PREC_LAST + 1, pr->valuestring) < 0)) {
+            return "Precedence must be \"highest\", \"wired\" or \"network\"";
+        }
+    }
+    return NULL;
+}
+
 const char *config_update_problem(const cJSON *doc)
 {
     if (!cJSON_IsObject(doc)) return "Expected a JSON object";
+    const char *out_problem = outputs_problem(cJSON_GetObjectItemCaseSensitive(doc, "outputs"));
+    if (out_problem) return out_problem;
     const cJSON *net = cJSON_GetObjectItemCaseSensitive(doc, "network");
     /* A new AP password must be a valid WPA2 passphrase and not the factory
      * default, or empty for an open network. */
@@ -1330,7 +1626,7 @@ const char *config_update_problem(const cJSON *doc)
         }
         const cJSON *st = cJSON_GetObjectItemCaseSensitive(port, "send_to");
         if (st && (!cJSON_IsString(st) || send_to_from_name(st->valuestring) < 0)) {
-            return "Send to must be \"all\", \"nodes\" or \"list\"";
+            return "Send to must be \"all\", \"nodes\", \"list\" or \"none\"";
         }
         const cJSON *list = cJSON_GetObjectItemCaseSensitive(port, "send_list");
         if (list) {
@@ -1414,6 +1710,8 @@ static cJSON *public_json(const config_t *c)
     cJSON *merge = cJSON_AddObjectToObject(json, "merge");
     cJSON_AddNumberToObject(merge, "timeout_seconds", c->merge.timeout_seconds);
     cJSON_AddNumberToObject(merge, "loss_behavior", c->merge.loss_behavior);
+    cJSON *outs = outputs_to_json(c);
+    if (outs) cJSON_AddItemToObject(json, "outputs", outs);
 
     cJSON *tester = cJSON_AddObjectToObject(json, "tester");
     if (tester) {

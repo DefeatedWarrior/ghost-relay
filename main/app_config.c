@@ -14,6 +14,7 @@
 #include "rdm_bridge.h"
 #include "dmx_tools.h"
 #include "port_rules.h"
+#include "output_driver.h"
 #include "app.h"
 
 static const char *TAG = "main";
@@ -124,9 +125,134 @@ static void apply_loss_behavior(int p, const config_t *c, const port_config_t *p
 #endif
 }
 
+static uint8_t wired_priority(uint8_t prec)
+{
+    switch (prec) {
+        case OUT_PREC_WIRED:   return MERGE_WIRED_FIRST_PRIORITY;
+        case OUT_PREC_NETWORK: return MERGE_NETWORK_FIRST_PRIORITY;
+        default:               return MERGE_ARTNET_PRIORITY;
+    }
+}
+
+/* Output universes: their merge slots and live routing. A universe that is
+ * off keeps its merge context (never freed) but takes nothing. */
+static void apply_out_universes(const config_t *c)
+{
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_universe_config_t *u = &c->outputs.universe[k];
+        out_route_t *o = &g_app.out_route[k];
+        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
+        bool on = u->enabled && !g_app.tester && !g_app.safe_mode;
+        uint8_t wired = (on && u->from != OUT_FROM_NETWORK) ? u->wired_port : 0;
+        if (o->wired_port && o->wired_port != wired) {
+            static const uint8_t none[1];
+            merge_input_t in = { .protocol = SOURCE_PROTOCOL_DMX_IN, .source_ip = o->wired_port,
+                                 .data = none, .terminated = true };
+            merge_engine_push(slot, &in);
+        }
+        o->enabled = false;   /* callbacks stop routing while it changes */
+        if (on) {
+            merge_engine_config(slot, u->merge_mode, (uint32_t)c->merge.timeout_seconds * 1000);
+            merge_engine_set_protocol_mode(slot, u->protocol_mode);
+            /* the output engine applies each channel's own loss action */
+            merge_engine_set_loss_behavior(slot, LOSS_HOLD_LAST_LOOK, NULL);
+        }
+        o->from = u->from;
+        o->wired_port = wired;
+        o->wired_priority = wired_priority(u->precedence);
+        o->proto = u->protocol_mode;
+        o->artnet = u->artnet;
+        o->sacn = u->sacn;
+        o->enabled = on;
+        if (on) {
+            ESP_LOGI(TAG, "Output universe %d: Art-Net %u, sACN %u, %s%s%s", k + 1, u->artnet, u->sacn,
+                     config_out_from_name(u->from), wired ? ", wired from port " : "",
+                     wired ? (const char[]){(char)('0' + wired), 0} : "");
+        }
+    }
+}
+
+/*
+ * RDM responder ports of a relay unit say what the unit is: one personality
+ * with the patch's footprint, "N relays", product category power control,
+ * and the patch's start address. docs/DESIGN.md, Stage 1, "RDM".
+ */
+static dmx_responder_info_t s_resp;
+static bool s_resp_valid;
+
+/* Set the responder info from the settings; true if ports must restart
+ * (footprint, name or category changed: only read at port start) */
+static bool responder_update(const config_t *c)
+{
+    if (outputs_count() == 0) {
+        bool was = s_resp_valid;
+        s_resp_valid = false;
+        dmx_handler_set_responder_info(NULL);
+        return was;
+    }
+    dmx_responder_info_t r = {0};
+    uint16_t fp = app_outputs_footprint_of(c);
+    r.footprint = fp ? fp : 1;
+    snprintf(r.description, sizeof(r.description), "%u %s", outputs_count(),
+             outputs_count() == 1 ? "output" : "outputs");
+    for (int i = 0; i < outputs_count(); i++) {
+        if (c->outputs.engine.ch[i].kind != OUTPUT_KIND_SWITCH) break;
+        if (i == outputs_count() - 1) {
+            snprintf(r.description, sizeof(r.description), "%u %s", outputs_count(),
+                     outputs_count() == 1 ? "relay" : "relays");
+        }
+    }
+    r.product_category = RDM_PRODUCT_CATEGORY_POWER;
+    /* Custom patch: the address of channel 1 (an RDM change is refused) */
+    r.start_address = c->outputs.patch.mode == OUTPUT_PATCH_CUSTOM
+                    ? c->outputs.patch.custom[0].address : c->outputs.patch.start;
+    if (r.start_address < 1 || r.start_address + r.footprint > 513) r.start_address = 1;
+    bool restart = !s_resp_valid || r.footprint != s_resp.footprint ||
+                   r.product_category != s_resp.product_category ||
+                   strcmp(r.description, s_resp.description) != 0;
+    s_resp = r;
+    s_resp_valid = true;
+    dmx_handler_set_responder_info(&r);
+    return restart;
+}
+
+void app_rdm_address_sync(void)
+{
+    if (!s_resp_valid || g_app.tester) return;
+    for (int p = 1; p <= NPORTS; p++) {
+        uint16_t a = dmx_handler_get_start_address((uint8_t)p);
+        if (a == 0 || a == s_resp.start_address) continue;
+        config_lock();
+        config_t *c = config_get();
+        bool ok = c->outputs.patch.mode == OUTPUT_PATCH_CONSECUTIVE && a + s_resp.footprint <= 513;
+        if (ok) {
+            c->outputs.patch.start = a;
+            config_sanitize(c);
+            s_resp.start_address = c->outputs.patch.start;
+        }
+        config_unlock();
+        if (ok) {
+            ESP_LOGI(TAG, "Port %d: RDM set the start address to %u", p, a);
+            xEventGroupSetBits(g_app.events, EV_SAVE | EV_APPLY);
+        } else {
+            ESP_LOGW(TAG, "Port %d: RDM start address %u refused (custom patch or too high)", p, a);
+        }
+        /* the other responder ports (and a refused change) follow the settings */
+        for (int q = 1; q <= NPORTS; q++) {
+            if (dmx_handler_get_start_address((uint8_t)q) != 0) {
+                dmx_handler_set_start_address((uint8_t)q, s_resp.start_address);
+            }
+        }
+        return;
+    }
+}
+
 void app_apply_config(void)
 {
     xSemaphoreTake(g_app.apply_lock, portMAX_DELAY);
+    /* Copy an RDM address change into the settings before the snapshot, so
+     * applying them doesn't undo it */
+    app_rdm_address_sync();
     /* A copy: restarting a port can take seconds, and the web UI or Art-Net
      * may change the settings meanwhile (they ask for another apply) */
     config_t *snap = config_snapshot();
@@ -134,6 +260,7 @@ void app_apply_config(void)
     /* The self-test owns the port hardware until it finishes (it asks
      * for a full re-apply afterwards) */
     bool hw_locked = app_selftest_running();
+    bool resp_restart = responder_update(c);
 
     for (int p = 1; p <= NPORTS; p++) {
         const port_config_t *pc = config_port(c, p);
@@ -155,7 +282,8 @@ void app_apply_config(void)
         route_t *r = &g_app.route[p - 1];
         const port_config_t *old = &g_app.applied[p - 1];
         bool hw_changed = !g_app.applied_valid || pc->mode != old->mode ||
-                          pc->rdm_enabled != old->rdm_enabled;
+                          pc->rdm_enabled != old->rdm_enabled ||
+                          (resp_restart && pc->mode == DMX_MODE_RDM_RESPONDER);
 
         merge_engine_config(p, pc->merge_mode, (uint32_t)c->merge.timeout_seconds * 1000);
         merge_engine_set_protocol_mode(p, pc->protocol_mode);
@@ -228,11 +356,20 @@ void app_apply_config(void)
 #if CONFIG_NODE_RDM
         rdm_bridge_set_port_address(p, pc->universe_primary);
 #endif
+        if (!hw_changed && s_resp_valid) {
+            uint16_t now_at = dmx_handler_get_start_address((uint8_t)p);
+            if (now_at && now_at != s_resp.start_address) {
+                dmx_handler_set_start_address((uint8_t)p, s_resp.start_address);
+            }
+        }
         g_app.applied[p - 1] = *pc;
     }
     if (!hw_locked) {
         g_app.applied_valid = true;
     }
+
+    apply_out_universes(c);
+    app_outputs_apply(c);
 
     /* sACN: join exactly the universes the output ports listen to */
 #if CONFIG_NODE_SACN

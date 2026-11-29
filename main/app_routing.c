@@ -27,7 +27,15 @@
 #include "dmx_tools.h"
 #include "port_rules.h"
 #include "source_monitor.h"
+#include "output_driver.h"
 #include "app.h"
+
+/* White flash per packet (Ghostlight nodes); relay units show a steady
+ * pattern instead (app_indicator.c) */
+static inline void data_pulse(void)
+{
+    if (outputs_count() == 0) led_manager_pulse();
+}
 
 static const char *TAG = "main";
 
@@ -106,8 +114,30 @@ void app_on_artnet_dmx(uint16_t universe, const uint8_t *data,
         if (g_app.startup_mask & (1u << p)) xEventGroupSetBits(g_app.events, EV_TAKEOVER);
     }
 
+    /* Output universes (relays, analogue outputs) */
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_route_t *o = &g_app.out_route[k];
+        if (!o->enabled || o->from == OUT_FROM_WIRED || o->proto == PROTOCOL_SACN_ONLY ||
+            universe != o->artnet) {
+            continue;
+        }
+        merge_input_t in = {
+            .protocol = SOURCE_PROTOCOL_ARTNET,
+            .source_ip = source_ip,
+            .priority = MERGE_ARTNET_PRIORITY,
+            .sequence = sequence,
+            .check_sequence = sequence != 0,
+            .start_code = 0x00,
+            .data = data,
+            .length = length,
+        };
+        merge_engine_push(MERGE_SLOT_OUTPUT(k + 1), &in);
+        routed = true;
+        app_outputs_kick();
+    }
+
     if (routed) {
-        led_manager_pulse();
+        data_pulse();
         return;
     }
 
@@ -183,8 +213,33 @@ void app_on_sacn_dmx(const sacn_packet_info_t *pkt, void *user_data)
             xEventGroupSetBits(g_app.events, EV_TAKEOVER);
         }
     }
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_route_t *o = &g_app.out_route[k];
+        if (!o->enabled || o->from == OUT_FROM_WIRED || o->proto == PROTOCOL_ARTNET_ONLY ||
+            pkt->universe != o->sacn) {
+            continue;
+        }
+        merge_input_t in = {
+            .protocol = SOURCE_PROTOCOL_SACN,
+            .source_ip = pkt->source_ip,
+            .cid = pkt->cid,
+            .name = pkt->source_name,
+            .priority = pkt->priority,
+            .sequence = pkt->sequence,
+            .check_sequence = true,
+            .start_code = pkt->start_code,
+            .data = pkt->data,
+            .length = pkt->length,
+            .terminated = pkt->terminated,
+            .sync_address = pkt->sync_address,
+            .force_sync = (pkt->options & SACN_OPT_FORCE_SYNC) != 0,
+        };
+        merge_engine_push(MERGE_SLOT_OUTPUT(k + 1), &in);
+        routed = true;
+        app_outputs_kick();
+    }
     if (routed && pkt->start_code == 0x00) {
-        led_manager_pulse();
+        data_pulse();
     }
 }
 
@@ -198,6 +253,9 @@ static void trigger_ports(uint8_t mask)
         if (mask & (1u << p)) {
             dmx_handler_trigger_output(p + 1);
         }
+    }
+    if (mask >> NPORTS) {
+        app_outputs_kick();   /* an output universe latched */
     }
 }
 
@@ -244,17 +302,34 @@ void app_update_sacn_groups(void)
 {
     uint16_t unis[SACN_MAX_UNIVERSES];
     uint8_t n = 0;
-    for (int p = 0; p < NPORTS && n < SACN_MAX_UNIVERSES; p++) {
+    /* merge slots that take sACN; their data universes go in first, so
+     * sync universes can never push one out of the limit */
+    uint8_t slots[MERGE_SLOTS];
+    uint16_t data_uni[MERGE_SLOTS];
+    uint8_t ns = 0;
+    for (int p = 0; p < NPORTS; p++) {
         const route_t *r = &g_app.route[p];
         if (!app_mode_is_output(r->mode) || r->proto == PROTOCOL_ARTNET_ONLY || r->local_only) continue;
-        uint16_t cand[1 + MERGE_MAX_SOURCES];
-        uint8_t c = 0;
-        cand[c++] = g_app.route[p].sacn;
-        c += merge_engine_sync_universes(p + 1, &cand[c], MERGE_MAX_SOURCES);
-        for (uint8_t k = 0; k < c && n < SACN_MAX_UNIVERSES; k++) {
-            bool dup = false;
-            for (uint8_t j = 0; j < n; j++) dup |= unis[j] == cand[k];
-            if (!dup) unis[n++] = cand[k];
+        slots[ns] = (uint8_t)(p + 1);
+        data_uni[ns++] = r->sacn;
+    }
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_route_t *o = &g_app.out_route[k];
+        if (!o->enabled || o->from == OUT_FROM_WIRED || o->proto == PROTOCOL_ARTNET_ONLY) continue;
+        slots[ns] = (uint8_t)MERGE_SLOT_OUTPUT(k + 1);
+        data_uni[ns++] = o->sacn;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint8_t i = 0; i < ns && n < SACN_MAX_UNIVERSES; i++) {
+            uint16_t cand[MERGE_MAX_SOURCES];
+            uint8_t c = 0;
+            if (pass == 0) cand[c++] = data_uni[i];
+            else c = (uint8_t)merge_engine_sync_universes(slots[i], cand, MERGE_MAX_SOURCES);
+            for (uint8_t k = 0; k < c && n < SACN_MAX_UNIVERSES; k++) {
+                bool dup = false;
+                for (uint8_t j = 0; j < n; j++) dup |= unis[j] == cand[k];
+                if (!dup) unis[n++] = cand[k];
+            }
         }
     }
     static uint16_t last[SACN_MAX_UNIVERSES];
@@ -317,6 +392,41 @@ static void feed_local_outputs(uint8_t in_port, const uint8_t *data)
         }
         if (g_app.startup_mask & (1u << p)) xEventGroupSetBits(g_app.events, EV_TAKEOVER);
     }
+    /* Output universes that take this port's DMX; the priority carries the
+     * universe's precedence (wired first / network first / highest wins) */
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_route_t *o = &g_app.out_route[k];
+        if (!o->enabled || o->from == OUT_FROM_NETWORK || o->wired_port != in_port) continue;
+        merge_input_t in = {
+            .protocol = SOURCE_PROTOCOL_DMX_IN,
+            .source_ip = in_port,
+            .name = name,
+            .priority = o->wired_priority,
+            .start_code = 0x00,
+            .data = data,
+            .length = 512,
+        };
+        merge_engine_push(MERGE_SLOT_OUTPUT(k + 1), &in);
+        app_outputs_kick();
+    }
+}
+
+/* Wired DMX on @p port stopped: out of the output universes' merge now,
+ * not after the source timeout (brief: "remove that source straight away") */
+static void drop_wired_from_outputs(uint8_t port)
+{
+    static const uint8_t none[1];
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        if (g_app.out_route[k].wired_port != port) continue;
+        merge_input_t in = {
+            .protocol = SOURCE_PROTOCOL_DMX_IN,
+            .source_ip = port,
+            .data = none,
+            .terminated = true,
+        };
+        merge_engine_push(MERGE_SLOT_OUTPUT(k + 1), &in);
+    }
+    app_outputs_kick();
 }
 
 // ============================================================================
@@ -337,8 +447,8 @@ void app_on_dmx_input(uint8_t port, const uint8_t *data, size_t size, void *user
         return;   /* (self-test data stays where it is) */
     }
     feed_local_outputs(port, data);
-    if (!network_is_connected()) {
-        return;
+    if (r->send_to == SEND_TO_NONE || !network_is_connected()) {
+        return;   /* "none": the input only feeds this node */
     }
 
     int64_t now = esp_timer_get_time();
@@ -388,7 +498,7 @@ void app_on_dmx_input(uint8_t port, const uint8_t *data, size_t size, void *user
                                  list, nlist);
     }
 #endif
-    led_manager_pulse();
+    data_pulse();
 }
 
 void app_on_dmx_loss(uint8_t port, void *user_data)
@@ -401,7 +511,9 @@ void app_on_dmx_loss(uint8_t port, void *user_data)
         return;
     }
 #endif
-    ESP_LOGW(TAG, "Port %u: DMX input lost, stopping network stream", port);
+    drop_wired_from_outputs(port);
+    ESP_LOGW(TAG, "Port %u: DMX input lost%s", port,
+             r->send_to == SEND_TO_NONE ? "" : ", stopping network stream");
 #if CONFIG_NODE_SACN
     if (r->tx_sacn_universe) {
         sacn_transmitter_terminate(r->tx_sacn_universe);

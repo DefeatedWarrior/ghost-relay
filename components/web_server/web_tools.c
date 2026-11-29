@@ -438,6 +438,10 @@ static esp_err_t selftest_post(httpd_req_t *req)
         web_send_error(req, 400, "out_port and in_port must be two different ports");
         return ESP_OK;
     }
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        web_send_error(req, 409, "This port can only receive (it is wired as a DMX thru)");
+        return ESP_OK;
+    }
     if (err == ESP_ERR_INVALID_STATE) {
         web_send_error(req, 409, "The self-test is already running");
         return ESP_OK;

@@ -14,14 +14,16 @@
 #include "merge_engine.h"
 #include "dmx_tools.h"
 #include "board.h"
+#include "output_driver.h"
+#include "config_manager.h"
 #include "app.h"
 
 static const char *TAG = "main";
 
-/* Reset button (board.h, BOOT = GPIO0 on ESP-NODE-2RDM, active low). Hold
+/* Reset button (board.h, BOOT = GPIO0 on the DevKitCs and the PICO-KIT, active low). Hold
  * 10 s to factory reset (clears the admin password and the AP password
  * too). -1 = no button. */
-#define RESET_BUTTON_GPIO     BOARD_RESET_BUTTON_GPIO
+#define RESET_BUTTON_GPIO     (board_hw()->reset_button)
 #define RESET_WARN_MS         3000
 #define RESET_HOLD_MS         10000
 
@@ -60,8 +62,76 @@ static bool identify_any(void)
     return false;
 }
 
+/*
+ * Relay units (docs/DESIGN.md, Stage 1, item 10): one pattern at a time, the
+ * first that applies. Identify never switches an output.
+ */
+typedef enum {
+    RLED_NONE = 0, RLED_IDENTIFY, RLED_MUTE, RLED_POWER_COUNT, RLED_FAULT, RLED_SAFE,
+    RLED_SETUP, RLED_STARTING, RLED_RECEIVING, RLED_LOST, RLED_NO_DATA,
+} relay_led_t;
+
+static const struct {
+    rgb_color_t color;
+    led_behavior_t behavior;
+} k_relay_led[] = {
+    [RLED_IDENTIFY]    = {{255, 255, 255}, LED_BEHAVIOR_FAST_BLINK},
+    [RLED_MUTE]        = {{0, 0, 0},       LED_BEHAVIOR_STATIC},
+    [RLED_POWER_COUNT] = {{255, 80, 0},    LED_BEHAVIOR_FAST_BLINK},   /* orange */
+    [RLED_FAULT]       = {{255, 0, 0},     LED_BEHAVIOR_FAST_BLINK},
+    [RLED_SAFE]        = {{255, 0, 0},     LED_BEHAVIOR_SLOW_BLINK},
+    [RLED_SETUP]       = {{150, 0, 255},   LED_BEHAVIOR_SLOW_BLINK},   /* purple */
+    [RLED_STARTING]    = {{0, 120, 255},   LED_BEHAVIOR_STATIC},       /* light blue */
+    [RLED_RECEIVING]   = {{0, 255, 0},     LED_BEHAVIOR_STATIC},
+    [RLED_LOST]        = {{255, 170, 0},   LED_BEHAVIOR_SLOW_BLINK},   /* amber */
+    [RLED_NO_DATA]     = {{0, 80, 255},    LED_BEHAVIOR_BREATH},       /* blue */
+};
+
+static relay_led_t s_relay_led;
+
+static bool is_relay_unit(void)
+{
+    return outputs_count() > 0 && !g_app.tester;
+}
+
+static relay_led_t relay_led_pick(void)
+{
+    if (identify_any()) return RLED_IDENTIFY;
+    if (g_app.indicator == 2) return RLED_MUTE;
+    if (app_power_reset_count() >= 2) return RLED_POWER_COUNT;
+    network_status_t st;
+    memset(&st, 0, sizeof(st));
+    network_get_status(&st);
+    if (!outputs_ok(NULL) || st.state == NETWORK_ERROR) return RLED_FAULT;
+    if (g_app.safe_mode) return RLED_SAFE;
+    if (!config_setup_done()) return RLED_SETUP;
+    uint8_t data = app_outputs_data();
+    if (data == OUTPUT_DATA_LIVE) return RLED_RECEIVING;
+    if (data == OUTPUT_DATA_LOST) return RLED_LOST;
+    bool up = st.state == NETWORK_ETHERNET_CONNECTED || st.state == NETWORK_WIFI_STA_CONNECTED ||
+              st.state == NETWORK_WIFI_AP_ACTIVE;
+    return up ? RLED_NO_DATA : RLED_STARTING;
+}
+
+static void relay_led(bool force)
+{
+    relay_led_t l = relay_led_pick();
+    if (l == s_relay_led && !force) return;
+    s_relay_led = l;
+    led_manager_set_custom(k_relay_led[l].color, k_relay_led[l].behavior, 0, 1);
+}
+
+void app_indicator_tick(void)
+{
+    if (is_relay_unit()) relay_led(false);
+}
+
 void app_update_indicator(void)
 {
+    if (is_relay_unit()) {
+        relay_led(true);
+        return;
+    }
     bool locate = identify_any();
     if (locate) {
         led_manager_set_custom((rgb_color_t){255, 255, 255}, LED_BEHAVIOR_FAST_BLINK, 0, 1);
@@ -79,7 +149,9 @@ void app_update_indicator(void)
 void app_network_state_changed(network_state_t state, void *user_data)
 {
     ESP_LOGI(TAG, "Network state: %d", state);
-    if (g_app.indicator == 0 && !identify_any()) {
+    if (is_relay_unit()) {
+        relay_led(false);
+    } else if (g_app.indicator == 0 && !identify_any()) {
         network_led(state);
     }
     if (state == NETWORK_ETHERNET_CONNECTED || state == NETWORK_WIFI_STA_CONNECTED ||
@@ -112,12 +184,12 @@ uint32_t app_web_identify_left(void)
     return (g_app.web_identify_until && left > 0) ? (uint32_t)((left + 999999) / 1000000) : 0;
 }
 
-static const int8_t k_port_led[NPORTS] = BOARD_PORT_LED_GPIO;
+#define k_port_led(p) (board_hw()->dmx[(p)].led)
 
 static bool board_has_port_leds(void)
 {
     for (int p = 0; p < NPORTS; p++) {
-        if (k_port_led[p] >= 0) return true;
+        if (k_port_led(p) >= 0) return true;
     }
     return false;
 }
@@ -129,10 +201,10 @@ static void port_led_task(void *arg)
 {
     (void)arg;
     for (int p = 0; p < NPORTS; p++) {
-        if (k_port_led[p] < 0) continue;
-        gpio_reset_pin(k_port_led[p]);
-        gpio_set_direction(k_port_led[p], GPIO_MODE_OUTPUT);
-        gpio_set_level(k_port_led[p], 0);
+        if (k_port_led(p) < 0 || board_pin_claim(k_port_led(p), "port LED") != ESP_OK) continue;
+        gpio_reset_pin(k_port_led(p));
+        gpio_set_direction(k_port_led(p), GPIO_MODE_OUTPUT);
+        gpio_set_level(k_port_led(p), 0);
     }
     for (uint32_t tick = 0;; tick++) {
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -143,7 +215,7 @@ static void port_led_task(void *arg)
 #endif
         bool ident = identify_any();
         for (int p = 0; p < NPORTS; p++) {
-            if (k_port_led[p] < 0) continue;
+            if (k_port_led(p) < 0) continue;
             dmx_port_status_t ds;
             bool on = false;
             if (dmx_handler_get_port_status(p + 1, &ds) == ESP_OK && ds.is_active) {
@@ -155,7 +227,7 @@ static void port_led_task(void *arg)
                     on = data || ((tick / 5) & 1); /* solid, or 1 Hz */
                 }
             }
-            gpio_set_level(k_port_led[p], on);
+            gpio_set_level(k_port_led(p), on);
         }
     }
 }
@@ -164,7 +236,6 @@ static void port_led_task(void *arg)
 // Factory reset button
 // ============================================================================
 
-#if RESET_BUTTON_GPIO >= 0
 static void reset_button_task(void *arg)
 {
     (void)arg;
@@ -216,13 +287,12 @@ static void reset_button_task(void *arg)
         }
     }
 }
-#endif
 
 void app_indicator_start_tasks(void)
 {
-#if RESET_BUTTON_GPIO >= 0
-    xTaskCreate(reset_button_task, "reset_btn", 3072, NULL, 2, NULL);
-#endif
+    if (RESET_BUTTON_GPIO >= 0 && board_pin_claim(RESET_BUTTON_GPIO, "reset button") == ESP_OK) {
+        xTaskCreate(reset_button_task, "reset_btn", 3072, NULL, 2, NULL);
+    }
     if (board_has_port_leds()) {
         xTaskCreate(port_led_task, "port_led", 2560, NULL, 2, NULL);
     }

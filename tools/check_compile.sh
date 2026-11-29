@@ -10,18 +10,16 @@
 #
 # Usage:  tools/check_compile.sh [file.c ...]     (default: all sources)
 # Env:    ARDUINO_ESP32=~/Library/Arduino15/packages/esp32/tools
-#         BOARD=<board>           a folder under boards/ (default: esp-node-2rdm).
-#                                 ghostlight-rev1, esp32-devkitc and relay8-pico
-#                                 are checked without PSRAM, esp32-devkitc and
-#                                 relay8-pico with the ESP32's own headers and
-#                                 compiler.
+#         BOARD=<board>           a folder under boards/ (default: relay8-pico).
+#                                 esp32-devkitc and relay8-pico are checked with
+#                                 the ESP32's own headers and compiler, without
+#                                 PSRAM; esp32s3-devkitc with PSRAM support.
 #         FEATURES=none           every feature switch off (like tools/ci/minimal.defaults)
 
-BOARD=${BOARD:-esp-node-2rdm}
+BOARD=${BOARD:-relay8-pico}
 case "$BOARD" in
-    esp-node-2rdm|esp32s3-devkitc) CHIP=esp32s3 VARIANT=opi_opi PSRAM=1 ;;
-    ghostlight-rev1)               CHIP=esp32s3 VARIANT=qio_qspi PSRAM=0 ;;
-    esp32-devkitc|relay8-pico)     CHIP=esp32   VARIANT=qio_qspi PSRAM=0 ;;
+    esp32s3-devkitc)           CHIP=esp32s3 VARIANT=opi_opi PSRAM=1 ;;
+    esp32-devkitc|relay8-pico) CHIP=esp32   VARIANT=qio_qspi PSRAM=0 ;;
     *) echo "Unknown BOARD '$BOARD' (one of: $(ls "$(dirname "$0")/../boards" | tr '\n' ' '))" >&2
        exit 2 ;;
 esac
@@ -56,11 +54,8 @@ CFGEOF
 case "$BOARD" in
     esp32s3-devkitc) echo "#define CONFIG_BOARD_ESP32S3_DEVKITC 1" >> "$CFG/sdkconfig.h" ;;
     relay8-pico)     echo "#define CONFIG_BOARD_RELAY8_PICO 1" >> "$CFG/sdkconfig.h" ;;
-    *)  case "$BOARD" in
-            ghostlight-rev1) echo "#define CONFIG_BOARD_GHOSTLIGHT_REV1 1" ;;
-            esp32-devkitc)   echo "#define CONFIG_BOARD_ESP32_DEVKITC 1" ;;
-            *)               echo "#define CONFIG_BOARD_ESP_NODE_2RDM 1" ;;
-        esac >> "$CFG/sdkconfig.h"
+    esp32-devkitc)
+        echo "#define CONFIG_BOARD_ESP32_DEVKITC 1" >> "$CFG/sdkconfig.h"
         echo "#define CONFIG_BOARD_HAS_W5500 1" >> "$CFG/sdkconfig.h"
         [ "$FEATURES" != none ] && echo "#define CONFIG_NODE_ETHERNET 1" >> "$CFG/sdkconfig.h" ;;
 esac

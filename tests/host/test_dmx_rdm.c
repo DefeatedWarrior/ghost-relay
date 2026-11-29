@@ -375,7 +375,7 @@ static bool try_install(bool responder)
 {
     dmx_config_t c = DMX_CONFIG_DEFAULT;
     c.product_category = RDM_PRODUCT_CATEGORY_DATA;
-    c.software_version_label = "ESP-NODE-2RDM";
+    c.software_version_label = "Ghost Relay";
     dmx_personality_t ps[] = {{512, "Full universe"}};
     return dmx_driver_install(P, &c, responder ? ps : NULL, responder ? 1 : 0);
 }

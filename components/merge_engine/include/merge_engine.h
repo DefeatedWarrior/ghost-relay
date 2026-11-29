@@ -48,6 +48,18 @@ extern "C" {
 /** Priority assigned to Art-Net sources (same as the sACN default) */
 #define MERGE_ARTNET_PRIORITY 100
 
+/* Slots: DMX ports 1..CONFIG_DMX_PORTS, then output universes
+ * (MERGE_SLOT_OUTPUT(n) for output universe n = 1..OUTPUT_UNIVERSES_MAX).
+ * An output universe's slot exists once merge_engine_config() was called for
+ * it; a DMX port's only if the board lets it output. Every function returns
+ * ESP_ERR_INVALID_ARG / false / 0 for a slot that does not exist. */
+#define MERGE_SLOTS            (CONFIG_DMX_PORTS + OUTPUT_UNIVERSES_MAX)
+#define MERGE_SLOT_OUTPUT(n)   (CONFIG_DMX_PORTS + (n))
+/* Wired DMX priorities for an output universe's precedence (out_prec_t) */
+#define MERGE_WIRED_FIRST_PRIORITY   201   /* above any sACN priority */
+#define MERGE_NETWORK_FIRST_PRIORITY 1
+_Static_assert(MERGE_SLOTS <= 8, "sync masks are 8 bits");
+
 typedef enum {
     SOURCE_PROTOCOL_ARTNET = 0,
     SOURCE_PROTOCOL_SACN   = 1,

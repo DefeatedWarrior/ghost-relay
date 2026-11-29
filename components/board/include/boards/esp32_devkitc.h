@@ -39,3 +39,8 @@
 
 #define BOARD_STATUS_LED_GPIO   13
 #define BOARD_RESET_BUTTON_GPIO 0
+
+/* WROOM-32 flash 6-11; console 1, 3 */
+#define BOARD_RESERVED_PINS     (BOARD_PIN(1) | BOARD_PIN(3) | BOARD_PIN(6) | BOARD_PIN(7) | BOARD_PIN(8) | \
+                                 BOARD_PIN(9) | BOARD_PIN(10) | BOARD_PIN(11))
+#define BOARD_STRAP_PINS        (BOARD_PIN(0) | BOARD_PIN(2) | BOARD_PIN(5) | BOARD_PIN(12) | BOARD_PIN(15))

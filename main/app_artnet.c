@@ -42,6 +42,90 @@ static uint8_t artnet_failsafe(loss_behavior_t loss)
     }
 }
 
+_Static_assert(ARTNET_OUTPUT_UNIVERSES == OUTPUT_UNIVERSES_MAX, "Art-Net output universe count");
+
+/* What a controller is told an output universe does on loss: the action of
+ * the first channel that follows it (switches: off = zero, on = full) */
+static uint8_t out_failsafe(const config_t *c, int k)
+{
+    output_patch_entry_t r[OUTPUT_MAX];
+    output_patch_resolve(&c->outputs.patch, &c->outputs.engine, r);
+    for (int i = 0; i < c->outputs.engine.count; i++) {
+        if (r[i].universe != k + 1) continue;
+        switch (c->outputs.engine.ch[i].loss) {
+            case OUTPUT_LOSS_OFF: return ARTNET_FAILSAFE_ZERO;
+            case OUTPUT_LOSS_ON:  return ARTNET_FAILSAFE_FULL;
+            default:              return ARTNET_FAILSAFE_HOLD;
+        }
+    }
+    return ARTNET_FAILSAFE_ZERO;
+}
+
+/* Output universes as Art-Net output ports (bind index NPORTS + k + 1) */
+static void out_universes_status(artnet_node_status_t *st, const config_t *c)
+{
+    for (int k = 0; k < OUTPUT_UNIVERSES_MAX; k++) {
+        const out_universe_config_t *u = &c->outputs.universe[k];
+        artnet_port_status_t *ap = &st->ports[NPORTS + k];
+        memset(ap, 0, sizeof(*ap));
+        ap->enabled = u->enabled && u->from != OUT_FROM_WIRED && !g_app.tester;
+        if (!ap->enabled) continue;
+        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
+        ap->is_input = false;
+        ap->port_address = u->artnet & 0x7FFF;
+        ap->ltp = u->merge_mode == MERGE_MODE_LTP;
+        ap->sacn = u->protocol_mode == PROTOCOL_SACN_ONLY;
+        ap->failsafe = out_failsafe(c, k);
+        ap->data_active = merge_engine_is_output_active(slot);
+        merge_source_info_t src[MERGE_MAX_SOURCES];
+        uint8_t n = merge_engine_get_sources(slot, src, MERGE_MAX_SOURCES);
+        int contributing = 0;
+        for (uint8_t i = 0; i < n; i++) contributing += src[i].contributing;
+        ap->merging = contributing > 1;
+    }
+}
+
+/* ArtAddress for an output universe: SwOut (Net / Sub-Net), merge mode,
+ * cancel merge, protocol, and AcFail as every channel's loss action on it
+ * (Hold = stay, Zero = off, Full = on). Names and the LED as for any port. */
+static bool out_universe_address(config_t *c, const artnet_address_cmd_t *cmd, int k)
+{
+    out_universe_config_t *u = &c->outputs.universe[k];
+    bool changed = false;
+    uint8_t op = cmd->command, hi = op & 0xF0, idx = op & 0x0F;
+    uint16_t addr = artnet_address_apply(cmd, u->artnet, false, (uint16_t)k);
+    if (addr != u->artnet) {
+        ESP_LOGI(TAG, "Output universe %d Port-Address %u -> %u", k + 1, u->artnet, addr);
+        u->artnet = addr;
+        changed = true;
+    }
+    int loss = op == ARTNET_AC_FAIL_HOLD ? OUTPUT_LOSS_STAY :
+               op == ARTNET_AC_FAIL_ZERO ? OUTPUT_LOSS_OFF :
+               op == ARTNET_AC_FAIL_FULL ? OUTPUT_LOSS_ON : -1;
+    if (loss >= 0) {
+        output_patch_entry_t r[OUTPUT_MAX];
+        output_patch_resolve(&c->outputs.patch, &c->outputs.engine, r);
+        for (int i = 0; i < c->outputs.engine.count; i++) {
+            if (r[i].universe == k + 1 && c->outputs.engine.ch[i].loss != loss) {
+                c->outputs.engine.ch[i].loss = (uint8_t)loss;
+                changed = true;
+            }
+        }
+    }
+    if (idx == 0) {
+        if (hi == ARTNET_AC_MERGE_LTP0 && u->merge_mode != MERGE_MODE_LTP) {
+            u->merge_mode = MERGE_MODE_LTP; changed = true;
+        } else if (hi == ARTNET_AC_MERGE_HTP0 && u->merge_mode != MERGE_MODE_HTP) {
+            u->merge_mode = MERGE_MODE_HTP; changed = true;
+        } else if (hi == ARTNET_AC_ARTNET_SEL0 && u->protocol_mode != PROTOCOL_ARTNET_ONLY) {
+            u->protocol_mode = PROTOCOL_ARTNET_ONLY; changed = true;
+        } else if (hi == ARTNET_AC_ACN_SEL0 && u->protocol_mode != PROTOCOL_SACN_ONLY) {
+            u->protocol_mode = PROTOCOL_SACN_ONLY; changed = true;
+        }
+    }
+    return changed;
+}
+
 void app_artnet_status(artnet_node_status_t *st, void *user_data)
 {
     config_t *c = config_get();
@@ -108,10 +192,43 @@ void app_artnet_status(artnet_node_status_t *st, void *user_data)
             ap->merging = contributing > 1;
         }
     }
+    out_universes_status(st, c);
 }
 
 void app_artnet_address(const artnet_address_cmd_t *cmd, void *user_data)
 {
+    if (cmd->port > NPORTS && cmd->port <= NPORTS + OUTPUT_UNIVERSES_MAX) {
+        int k = cmd->port - NPORTS - 1;
+        config_lock();
+        config_t *c = config_get();
+        bool changed = false;
+        if (cmd->short_name && strcmp(cmd->short_name, c->node_info.short_name) != 0) {
+            snprintf(c->node_info.short_name, sizeof(c->node_info.short_name), "%s", cmd->short_name);
+            changed = true;
+        }
+        if (cmd->long_name && strcmp(cmd->long_name, c->node_info.long_name) != 0) {
+            snprintf(c->node_info.long_name, sizeof(c->node_info.long_name), "%s", cmd->long_name);
+            changed = true;
+        }
+        changed |= out_universe_address(c, cmd, k);
+        if (changed) config_sanitize(c);
+        config_unlock();
+        uint8_t slot = MERGE_SLOT_OUTPUT(k + 1);
+        switch (cmd->command) {
+            case ARTNET_AC_LED_NORMAL: g_app.indicator = 0; app_update_indicator(); break;
+            case ARTNET_AC_LED_MUTE:   g_app.indicator = 2; app_update_indicator(); break;
+            case ARTNET_AC_LED_LOCATE: g_app.indicator = 1; app_update_indicator(); break;
+            case ARTNET_AC_CANCEL_MERGE: merge_engine_cancel_merge(slot); break;
+            default:
+                if ((cmd->command & 0x0F) == 0 && ((cmd->command & 0xF0) == ARTNET_AC_MERGE_LTP0 ||
+                                                   (cmd->command & 0xF0) == ARTNET_AC_MERGE_HTP0)) {
+                    merge_engine_resume_merge(slot);
+                }
+                break;
+        }
+        if (changed) xEventGroupSetBits(g_app.events, EV_SAVE | EV_APPLY);
+        return;
+    }
     if (cmd->port < 1 || cmd->port > NPORTS) {
         return;     /* a port this node doesn't have: never program another one */
     }

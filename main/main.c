@@ -34,6 +34,7 @@
 #include "diag.h"
 #include "source_monitor.h"
 #include "board.h"
+#include "output_driver.h"
 #include "app.h"
 
 static const char *TAG = "main";
@@ -156,6 +157,9 @@ static void log_stats(void)
 
 void app_main(void)
 {
+    /* Outputs first of all: every channel driven to off before anything
+     * else runs (the pins float until then; relay boards are off then too) */
+    outputs_init();
     diag_init();   /* first: keeps the log for the web UI, notes the reset reason */
     app_boot_guard_begin();   /* after diag_init: needs the reset reason */
     const esp_app_desc_t *app = esp_app_get_description();
@@ -183,6 +187,7 @@ void app_main(void)
     ESP_ERROR_CHECK(storage_init());
     ESP_ERROR_CHECK(config_init());
     config_load();   /* falls back to defaults by itself */
+    app_power_reset_begin();   /* 5 quick power-ups: factory reset (restarts) */
     config_t *config = config_get();
     ESP_LOGI(TAG, "Node \"%s\"", config->node_info.short_name);
 #if CONFIG_NODE_TESTER
@@ -265,6 +270,7 @@ void app_main(void)
     }
 
     /* DMX ports, merge settings and sACN subscriptions */
+    app_outputs_start();   /* before the first apply: it hands the outputs their settings */
     app_apply_config();
     if (!g_app.tester) {
 #if CONFIG_NODE_SCENES
@@ -279,12 +285,22 @@ void app_main(void)
     }
 
     config_register_change_callback(app_config_changed, NULL);
-    static const web_server_hooks_t hooks = {
+    /* Outputs routes answer 404 on a unit without outputs */
+    static web_server_hooks_t hooks = {
         .identify = app_web_identify,
         .identify_left = app_web_identify_left,
         .safe_mode = app_safe_mode_notice,
         .leave_safe_mode = app_leave_safe_mode,
+        .outputs_status = app_outputs_status_json,
+        .outputs_test = app_outputs_test,
+        .outputs_all_off = app_outputs_all_off,
+        .update_started = app_outputs_hold,
     };
+    if (outputs_count() == 0) {
+        hooks.outputs_status = NULL;
+        hooks.outputs_test = NULL;
+        hooks.outputs_all_off = NULL;
+    }
     web_server_set_hooks(&hooks);
     ESP_ERROR_CHECK(web_server_init(NULL));
     ESP_ERROR_CHECK(web_server_start());
@@ -343,6 +359,9 @@ void app_main(void)
             app_update_indicator();
         }
         identify_was_on = ident_on;
+        app_rdm_address_sync();     /* an RDM controller moved the start address */
+        app_power_reset_tick();
+        app_indicator_tick();
 
 #if CONFIG_NODE_SACN
         sacn_transmitter_tick();

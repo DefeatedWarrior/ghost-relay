@@ -27,7 +27,10 @@ extern "C" {
 #define ARTNET_PORT              6454
 #define ARTNET_HEADER            "Art-Net\0"
 #define ARTNET_PROTOCOL_VERSION  14
-#define ARTNET_NODE_PORTS        BOARD_DMX_PORTS
+/* DMX ports, then the output universes (bind index = slot): the same
+ * numbering as the merge engine's slots (MERGE_SLOTS) */
+#define ARTNET_OUTPUT_UNIVERSES  4
+#define ARTNET_NODE_PORTS        (BOARD_DMX_PORTS + ARTNET_OUTPUT_UNIVERSES)
 
 #define ARTNET_OP_POLL           0x2000
 #define ARTNET_OP_POLL_REPLY     0x2100
