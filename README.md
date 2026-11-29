@@ -9,6 +9,10 @@ Ghost Relay is built on the
 [Ghostlight Node firmware](https://github.com/DefeatedWarrior/ghostlight-node-firmware)
 (version 1.2.1, commit `80ee490c34d7`). See [Credits and licence](#credits-and-licence).
 
+Install it from the [browser flasher](https://defeatedwarrior.github.io/flasher.html#ghost-relay).
+The user guide is the [wiki](wiki/Home.md), also on the
+[project page](https://defeatedwarrior.github.io/projects/ghost-relay/wiki-home.html).
+
 ## Status
 
 **Stage 1: relay output for `relay8-pico`, written, built and host-tested,

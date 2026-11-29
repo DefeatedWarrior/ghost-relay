@@ -319,7 +319,7 @@ the other source alone (a relay only it held on would have dropped).
   starts after 10 s instead of 3 s.
 - The merge engine's log names slot 1 "Output universe" instead of "Port 1".
 
-## Browser flasher (29 November 2026, not published yet)
+## Browser flasher (29 November 2026, published with 1.0.0-beta.1)
 
 - A **Ghost Relay** tab on `flasher.html` of DefeatedWarrior.github.io, next
   to Ghostlight Node, plus `projects/ghost-relay.html` and a home-page card.
@@ -335,6 +335,18 @@ the other source alone (a relay only it held on would have dropped).
   name is needed (LICENSE), board descriptions without one.
 - Tested against a local copy of the site with images from local builds and
   a fake serial port; no install or USB setup has run on a real unit.
+
+## User wiki (29 November 2026)
+
+- `wiki/` holds the user guide as GitHub-wiki-style Markdown: Home,
+  Getting Started, Wiring, Using the Unit, DMX and Network, Status LED,
+  Updating, Reset and Recovery, Troubleshooting, FAQ, Status and Known
+  Issues, Roadmap; `_Sidebar.md` sets the order and groups.
+- The site renders it with `tools/render_wiki.py ghost-relay <wiki dir>`
+  into `projects/ghost-relay/*.html`, the project page's documentation
+  list, `docs.html` and the search index. Re-run it after editing `wiki/`.
+- Facts in the wiki come from the code (defaults, LED states, resets,
+  limits). Change the wiki in the same commit as behaviour it describes.
 
 ## Later
 

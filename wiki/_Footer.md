@@ -1,0 +1,1 @@
+Ghost Relay · MIT licence · [Repository](https://github.com/DefeatedWarrior/ghost-relay) · [Flasher](https://defeatedwarrior.github.io/flasher.html#ghost-relay) · [Report an issue](https://github.com/DefeatedWarrior/ghost-relay/issues)
