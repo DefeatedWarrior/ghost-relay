@@ -5,7 +5,7 @@ It is meant to cover relay boards with 1 to 16 relays on the classic ESP32 and
 the ESP32-S3, set up in the browser, with compiled-in plugins for sensors and
 other hardware.
 
-Ghost Relay is Will's relay firmware, built on his own
+Ghost Relay is built on the
 [Ghostlight Node firmware](https://github.com/DefeatedWarrior/ghostlight-node-firmware)
 (version 1.2.1, commit `80ee490c34d7`). See [Credits and licence](#credits-and-licence).
 
@@ -13,14 +13,14 @@ Ghost Relay is Will's relay firmware, built on his own
 
 **Stage 1: relay output for `relay8-pico`, written, built and host-tested,
 then stripped down to a simple receiver (one universe, one page). Stage 1
-was flashed once on Will's unit; the strip-down has not run on hardware
+was flashed once on the first unit; the strip-down has not run on hardware
 yet.** The bench
 checks still to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
 
 | Stage | What it adds | State |
 |---|---|---|
 | 0 | Baseline copy, rename, `relay8-pico` build | done (compile and host tests only) |
-| 1 | Relay output on Will's 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | built and host-tested; bench checks to do |
+| 1 | Relay output on the 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | built and host-tested; bench checks to do |
 | 2 | Any board set up in the web page: one image per chip family | not started |
 | 3 | Ethernet (W5500, LAN8720), I2C and shift-register relay drivers, ready-made boards | not started |
 | 4 | Plugins and sensor nodes | not started |
@@ -77,7 +77,7 @@ Ghost Relay is released under the MIT licence (see [`LICENSE`](LICENSE)). It
 keeps the original copyright notice, "Copyright (c) 2025 ThinhCNTT22", with
 Ghost Relay's own line beside it.
 
-- **Ghostlight Node firmware** (Will's own project):
+- **Ghostlight Node firmware** (same author):
   [DefeatedWarrior/ghostlight-node-firmware](https://github.com/DefeatedWarrior/ghostlight-node-firmware),
   MIT licence. Ghost Relay started as an unmodified copy of version 1.2.1 at
   commit `80ee490c34d73a9f3f4c4f2a9015a72b682de308`. The network receivers,

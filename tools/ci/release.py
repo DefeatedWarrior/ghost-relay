@@ -14,8 +14,8 @@
 
     tools/ci/release.py flasher --dist dist --version V
         Writes dist/flasher.json, the index a browser flasher reads to put
-        this release on its page (Ghost Relay's is planned for Will's GitHub
-        page, like Ghostlight's flasher there):
+        this release on its page (Ghost Relay's is flasher.html on
+        DefeatedWarrior.github.io, next to Ghostlight's):
           {"version": V, "boards": [{"board", "chip_family", "description",
                                      "full", "ota"}, ...]}
         Fails if a file it lists is not in dist/.
@@ -56,7 +56,7 @@ def read_board(board):
     """Target, chip family and description of boards/<board>/sdkconfig.defaults.
 
     The description is the first comment line of that file, for example
-    "relay8-pico: Will's 8-relay unit, ESP32-PICO-KIT V4.1 (...)".
+    "relay8-pico: 8-relay unit, ESP32-PICO-KIT V4.1 (...)".
     """
     path = os.path.join(ROOT, "boards", board, "sdkconfig.defaults")
     target = None

@@ -3,7 +3,7 @@
  * @brief DMX512 receive ports for Ghost Relay — see dmx_handler.h
  *
  * A port is off, a DMX input or an RDM responder. Ghost Relay never sends
- * DMX (Will's strip-down, docs/DESIGN.md): the RDM responder's replies are
+ * DMX (the strip-down, docs/DESIGN.md): the RDM responder's replies are
  * the only bytes it puts on the line, and the driver refuses every other
  * mode (dmx_handler_configure_port(), next to config_sanitize() and the
  * board's mode list).

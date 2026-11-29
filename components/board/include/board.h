@@ -91,7 +91,7 @@
 #define BOARD_NONE_PER_PORT     BOARD_PER_PORT(-1)
 
 /* DMX port modes allowed (BOARD_MODE_BIT of each) and default mode. Ghost
- * Relay never sends DMX frames (Will, 29 November 2026): board_hw.c masks
+ * Relay never sends DMX frames (29 November 2026): board_hw.c masks
  * every port with BOARD_MODES_RECEIVE whatever a board file says. */
 #ifndef BOARD_DMX_MODES
 #define BOARD_DMX_MODES          BOARD_PER_PORT(BOARD_MODES_RECEIVE)

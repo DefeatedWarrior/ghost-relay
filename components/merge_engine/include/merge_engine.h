@@ -51,7 +51,7 @@ extern "C" {
 /* Slots 1..MERGE_SLOTS. A slot exists once merge_engine_config() was called
  * for it; every function returns ESP_ERR_INVALID_ARG / false / 0 for a slot
  * that does not exist. Ghost Relay has one output universe, slot
- * MERGE_SLOT_OUT (Will, 29 November 2026); the second slot only costs a
+ * MERGE_SLOT_OUT (29 November 2026); the second slot only costs a
  * pointer and lets the host tests merge two universes. */
 #define MERGE_SLOTS            2
 #define MERGE_SLOT_OUT         1

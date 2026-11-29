@@ -1,5 +1,5 @@
 /*
- * relay8-pico: Will's 8-relay unit. An ESP32-PICO-KIT V4.1 (ESP32-PICO-D4,
+ * relay8-pico: the 8-relay unit. An ESP32-PICO-KIT V4.1 (ESP32-PICO-D4,
  * 4 MB embedded flash, no PSRAM) on the input header of an 8-channel relay
  * board, one MAX485 screw-terminal module and one WS2812B.
  * Settings: boards/relay8-pico/sdkconfig.defaults
@@ -10,7 +10,7 @@
  *                RO through 1.2 kohm, 2.2 kohm from GPIO26 to GND (5 V module);
  *                680 ohm from GPIO27 to GND keeps the driver off at reset
  *   Relays 1-8   GPIO 9, 10, 5, 18, 23, 19, 22, 21 (IN1..IN8), active low
- *                (Will, 29 November 2026). Relay board VCC to 3V3, JD-VCC to
+ *                (29 November 2026). Relay board VCC to 3V3, JD-VCC to
  *                5 V, jumper removed. A relay is off while its pin is high or
  *                not driven, so it stays off through reset and boot.
  *   Status LED   WS2812B DIN on GPIO33 (about 330 ohm in series)

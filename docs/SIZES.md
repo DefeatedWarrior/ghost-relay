@@ -18,7 +18,7 @@ No run-time figures yet: nothing has run on relay hardware.
 
 ## Strip-down: one output universe, receive only (29 November 2026)
 
-Will's strip-down (DESIGN.md, "Strip-down"): no DMX to network, no DMX
+The strip-down (DESIGN.md, "Strip-down"): no DMX to network, no DMX
 output, no scenes, DMX tools, tester, port rules, signal check or RDM
 finder, one output universe, one simple web page. Compiled only: nothing
 has run on hardware. No compiler warnings in any build. `make -C tests/host

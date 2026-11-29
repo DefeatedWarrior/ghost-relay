@@ -65,7 +65,7 @@ link (ESP-IDF's own `__DATE__` only changes on a clean build).
 
 | Board (`tools/build.sh …`) | Chip | Flash / PSRAM | Partition table | Pin header | Status |
 |---|---|---|---|---|---|
-| `relay8-pico` | ESP32 (ESP32-PICO-KIT V4.1, PICO-D4) | 4 MB / none | `partitions_4mb.csv` | `boards/relay8_pico.h` | Will's 8-relay unit; 1 DMX port, Wi-Fi only; builds, **never run on hardware**, no relay output yet |
+| `relay8-pico` | ESP32 (ESP32-PICO-KIT V4.1, PICO-D4) | 4 MB / none | `partitions_4mb.csv` | `boards/relay8_pico.h` | the 8-relay unit; 1 DMX port, Wi-Fi only; builds, **never run on hardware**, no relay output yet |
 | `esp32-devkitc` | ESP32 (WROOM-32) | 4 MB / none | `partitions_4mb.csv` | `boards/esp32_devkitc.h` | runs: the 1.2.0 release on a DevKitC boots and answers Art-Net; DMX ports not checked |
 | `esp32s3-devkitc` | ESP32-S3 (DevKitC-1) | 8 MB / none | `partitions_8mb.csv` | `boards/esp32s3_devkitc.h` | Wi-Fi only (no W5500), builds, **never run on hardware** |
 
@@ -193,7 +193,7 @@ turned off. It needs nothing beyond Python 3.
 
 ## What Ghost Relay receives
 
-Since Will's strip-down (`docs/DESIGN.md`) the unit is a receiver with one
+Since the strip-down (`docs/DESIGN.md`) the unit is a receiver with one
 output universe:
 
 - Art-Net (the universe's Port-Address), sACN (its universe) and the DMX
@@ -476,8 +476,8 @@ flasher (**Set up over USB** on
 [defeatedwarrior.github.io/flasher.html](https://defeatedwarrior.github.io/flasher.html))
 uses it to set up a node straight after installing it; it also gets a node
 with a lost address or admin password back. Ghost Relay keeps the same
-protocol (and its `#GL` prefix) so that its own flasher and configurator,
-planned for Will's GitHub page, can use it. One command per line, JSON after
+protocol (and its `#GL` prefix): Ghost Relay's flasher uses it, and the
+configurator planned after Stage 2 will. One command per line, JSON after
 `#GL `, one reply line per command after `#GL> `:
 
 ```
@@ -660,19 +660,26 @@ It then creates a GitHub Release for the tag with all these files, a
 `tools/ci/release.py flasher`): the version and, for each board, its chip
 family (from `CONFIG_IDF_TARGET`), its description and its file names.
 
-Ghost Relay has no browser flasher yet. One is planned for Will's GitHub
-page, next to Ghostlight's. What follows is how Ghostlight's works, which
-Ghost Relay's is expected to follow. Ghostlight's flasher is
-[defeatedwarrior.github.io/flasher.html](https://defeatedwarrior.github.io/flasher.html),
+The browser flasher is the **Ghost Relay** tab of
+[defeatedwarrior.github.io/flasher.html](https://defeatedwarrior.github.io/flasher.html#ghost-relay),
 in the [DefeatedWarrior.github.io](https://github.com/DefeatedWarrior/DefeatedWarrior.github.io)
-repository. A workflow there (`.github/workflows/ghostlight-firmware.yml`)
-checks for a new release every six hours, downloads its `flasher.json` and
-full images, writes one [ESP Web Tools](https://esphome.github.io/esp-web-tools/)
-manifest per board, and commits them next to the page. Browsers can't load
-GitHub release downloads from another site, so the images have to be copied
-there. To put a release on the page straight away, run that workflow by hand
-(**Actions → Ghostlight Node firmware → Run workflow**). The page only lists
-full releases, not pre-releases, unless you give that workflow the tag.
+repository, next to Ghostlight's. A workflow there
+(`.github/workflows/ghost-relay-firmware.yml`) checks for a new release every
+six hours, downloads its `flasher.json` and full images, writes one
+[ESP Web Tools](https://esphome.github.io/esp-web-tools/) manifest per board
+(`flasher/sync_ghostlight_firmware.py --project ghost-relay`) and commits
+them under `flasher/ghost-relay/`. Browsers can't load GitHub release
+downloads from another site, so the images have to be copied there. It
+takes the newest release, pre-releases included. To put a release on the
+page straight away, run that workflow by hand (**Actions → Ghost Relay
+firmware → Run workflow**).
+
+The tab's second step, **Set up over USB** (`flasher/ghost-relay.js`), uses
+the USB setup protocol below: name, admin password, Wi-Fi and the unit's own
+network, the DMX address (Art-Net and sACN universe, start address, follow,
+protocol) and the DMX port mode. Relays and switching settings stay on the
+unit's web page. The page lists every board in the release, with the first
+comment line of its `sdkconfig.defaults` as the description.
 
 To try the release workflow without releasing anything, run it from the
 Actions tab here (**Release → Run workflow**). It builds every board and

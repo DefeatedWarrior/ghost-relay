@@ -9,9 +9,10 @@
 #   SHA256SUMS.txt
 # The tag must match PROJECT_VER in CMakeLists.txt (v0.1.0 <-> "0.1.0").
 #
-# Ghost Relay's browser flasher is not set up yet. It is planned for Will's
-# GitHub page (DefeatedWarrior.github.io), reading flasher.json the way
-# Ghostlight's flasher there does.
+# The browser flasher is the Ghost Relay tab of flasher.html on
+# DefeatedWarrior.github.io. Its "Ghost Relay firmware" workflow copies the
+# newest release there (pre-releases included), using flasher.json and the
+# *-full.bin files.
 #
 # Running this workflow by hand (Actions > Release > Run workflow) is a dry
 # run: it builds everything and keeps the files as a workflow artifact, but
@@ -145,11 +146,11 @@ jobs:
             echo "  \`esptool.py write_flash 0x0 <file>\`. Erase the flash first: the node's"
             echo "  settings are lost."
             echo "- \`ghost-relay-<board>-$VERSION-ota.bin\`: the update for a node that"
-            echo "  already runs this firmware. Upload it in the web UI under"
-            echo "  Firmware Update. Settings are kept."
+            echo "  already runs this firmware. Upload it on the unit's web page under"
+            echo "  System, Firmware update. Settings are kept."
             echo
-            echo "\`SHA256SUMS.txt\` has the checksums. \`flasher.json\` lists the boards for"
-            echo "a browser flasher."
+            echo "\`SHA256SUMS.txt\` has the checksums. To install from the browser, use"
+            echo "https://defeatedwarrior.github.io/flasher.html#ghost-relay"
             echo
             echo "Ghost Relay is based on the Ghostlight Node firmware"
             echo "(https://github.com/DefeatedWarrior/ghostlight-node-firmware), MIT licence."

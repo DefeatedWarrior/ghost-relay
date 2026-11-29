@@ -12,7 +12,7 @@ set(PROJECT_VER "0.1.0")
 
 # Board: tools/build.sh <board> passes SDKCONFIG_DEFAULTS for the board it
 # builds. Plain `idf.py build` (no SDKCONFIG_DEFAULTS given) builds
-# relay8-pico, Will's 8-relay unit. See docs/DEVELOPING.md.
+# relay8-pico, the 8-relay unit. See docs/DEVELOPING.md.
 if(NOT DEFINED SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
     set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;boards/relay8-pico/sdkconfig.defaults")
 endif()

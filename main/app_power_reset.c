@@ -1,5 +1,5 @@
 /*
- * Factory reset without a button (Will, 29 November 2026): five quick
+ * Factory reset without a button (29 November 2026): five quick
  * power-ups in a row reset the settings. docs/DESIGN.md, Stage 1, item 11.
  *
  * A power-up counts when the power was really gone: RTC memory lost its

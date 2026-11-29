@@ -896,7 +896,7 @@ static void test_output_slot_exists_once_configured(void)
     CHECK_EQ(merge_engine_config(MERGE_SLOTS + 1, MERGE_MODE_HTP, 3000), ESP_ERR_INVALID_ARG);
 }
 
-/* Two programs on one computer (Will's relays toggled): two sources, merged
+/* Two programs on one computer (the relays toggled): two sources, merged
  * HTP, steady whatever order their packets arrive in */
 static void test_artnet_two_senders_one_ip(void)
 {

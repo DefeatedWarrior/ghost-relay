@@ -289,11 +289,27 @@ pins while Wi-Fi is on.
   `test_artnet` uses one Art-Net port and `test_merge` configures both merge
   slots in `reset()`.
 
+## Browser flasher (29 November 2026, not published yet)
+
+- A **Ghost Relay** tab on `flasher.html` of DefeatedWarrior.github.io, next
+  to Ghostlight Node, plus `projects/ghost-relay.html` and a home-page card.
+  Step 1 installs the full image with ESP Web Tools; step 2 sets the unit up
+  over USB (`#GL` protocol, `flasher/ghost-relay.js`): name, admin password,
+  Wi-Fi and own network, DMX address (Art-Net / sACN universe, start
+  address, follow, protocol) and the port mode (off, DMX input, RDM
+  responder). Relays and switching stay on the unit's web page.
+- The site's `ghost-relay-firmware.yml` copies the newest release,
+  pre-releases included, into `flasher/ghost-relay/`. The first release is
+  meant to be a pre-release.
+- Nothing published carries the owner's name: "DefeatedWarrior" where a
+  name is needed (LICENSE), board descriptions without one.
+- Tested against a local copy of the site with images from local builds and
+  a fake serial port; no install or USB setup has run on a real unit.
+
 ## Later
 
-- Flasher on Will's GitHub page after Stage 1; configurator (builds, imports,
-  exports and sends the hardware and settings file over USB, `#GL` setup
-  protocol) after Stage 2.
+- Configurator (builds, imports, exports and sends the hardware and settings
+  file over USB, `#GL` setup protocol) after Stage 2.
 - Stage 3 drivers: TCA9554, 74HC595, MCP23017, LAN8720, W5500 on S3 boards.
 - Stage 4: input drivers, publishers (OSC, MQTT, HTTP), sensor node,
   `docs/PLUGINS.md`, a template plugin, one debounced digital input example.
