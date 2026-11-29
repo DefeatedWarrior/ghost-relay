@@ -26,5 +26,4 @@ next stage ([Roadmap](Roadmap.md)).
 
 **Is it safe for mains loads?**
 The relay board and its wiring decide that, not the firmware. Use relays
-rated for the load, keep mains wiring enclosed, and remember this is a
-pre-release.
+rated for the load, and keep mains wiring enclosed.

@@ -4,7 +4,8 @@
  * board, one MAX485 screw-terminal module and one WS2812B.
  * Settings: boards/relay8-pico/sdkconfig.defaults
  *
- * NOTHING HERE HAS BEEN BUILT OR TESTED ON HARDWARE YET.
+ * Bench-tested on the first unit (docs/BENCH-STAGE1.md, all passed,
+ * 29 November 2026).
  *
  *   DMX port 1   UART1  TX 25 (DI)  RX 26 (RO)  DIR 27 (DE + /RE, high = transmit)
  *                RO through 1.2 kohm, 2.2 kohm from GPIO26 to GND (5 V module);
@@ -31,8 +32,8 @@
  *
  * The DMX in and out XLRs are wired in parallel (passive thru): this port
  * must never send DMX frames. BOARD_DMX_MODES allows it disabled, DMX input
- * and RDM responder only; the settings, the DMX tester and the DMX tools
- * keep to that (config_sanitize(), dmx_tools). The driver still transmits
+ * and RDM responder only; config_sanitize(), config_update_problem() and
+ * dmx_handler_configure_port() all refuse the rest. The driver still transmits
  * RDM responses, which is what a responder on a thru line does.
  */
 #pragma once

@@ -15,16 +15,16 @@ The user guide is the [wiki](wiki/Home.md), also on the
 
 ## Status
 
-**Stage 1: relay output for `relay8-pico`, written, built and host-tested,
-then stripped down to a simple receiver (one universe, one page). The
-stripped-down build runs on the first unit and follows Art-Net from two
-sources; the full bench checklist has not been run yet.** The checks still
-to do are in [`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md).
+**Version 1.0.0. Stage 1 is done: relay output for `relay8-pico`, stripped
+down to a simple receiver (one universe, one page), passed the bench
+checklist on the first unit** ([`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md),
+29 November 2026). Other boards build and are host-tested; they get relays
+in Stage 2.
 
 | Stage | What it adds | State |
 |---|---|---|
 | 0 | Baseline copy, rename, `relay8-pico` build | done (compile and host tests only) |
-| 1 | Relay output on the 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | runs on the first unit; bench checklist to do |
+| 1 | Relay output on the 8-relay unit: relay engine, patch, switching thresholds, loss actions, RDM responder, web page, status LED | done: 1.0.0, bench checklist passed on the first unit |
 | 2 | Any board set up in the web page: one image per chip family | not started |
 | 3 | Ethernet (W5500, LAN8720), I2C and shift-register relay drivers, ready-made boards | not started |
 | 4 | Plugins and sensor nodes | not started |

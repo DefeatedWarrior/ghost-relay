@@ -1,16 +1,14 @@
 # Status and Known Issues
 
-## Status (1.0.0-beta.1)
+## Status (1.0.0)
 
 | Area | State |
 |---|---|
 | Builds | Every board builds without warnings |
 | Unit tests | 299 host tests and three fuzzers pass |
-| On hardware | The first unit runs the stripped-down build and follows Art-Net from two sources |
-| Bench checklist | Not run in full yet: relay safety at power-up, reset, crash and update; roll-back; the factory resets; wired DMX; RDM; loss actions |
-| Flasher | Install and USB setup tested against a simulated unit, not yet on a real one |
-
-v1.0.0 follows once the bench checklist passes.
+| Bench checklist | Passed on the 8-relay unit: relay safety at power-up, reset, crash and update; roll-back; the factory resets; wired DMX; RDM; loss actions; two Art-Net sources |
+| Flasher | Install and USB setup tested against a simulated unit; not part of the bench checklist |
+| Other boards | `esp32-devkitc` and `esp32s3-devkitc` build and are host-tested, but have no relays until Stage 2 |
 
 ## Known issues and limits
 

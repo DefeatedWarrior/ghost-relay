@@ -14,7 +14,17 @@ load even on a board with PSRAM.
   to the W5500.
 - **D/IRAM** (ESP32-S3): data and IRAM code share one region.
 
-No run-time figures yet: nothing has run on relay hardware.
+The `relay8-pico` bench checklist passed with 1.0.0-beta.1 (29 November 2026); run-time heap figures were not recorded here.
+
+## Release 1.0.0 (29 November 2026)
+
+`relay8-pico` only (the released board), same code as 1.0.0-beta.1 plus the
+version number. No warnings; 299 host tests pass. The bench checklist passed
+on the first unit with 1.0.0-beta.1.
+
+| Build | App image | App slot | Slot free | Static DRAM | Static IRAM |
+|---|---|---|---|---|---|
+| `relay8-pico` | 1,100,693 B | 1,835,008 B | 734,315 B (40%) | 51,564 B used, 129,172 B left (28.5%) | 107,658 B used, 23,414 B left (82.1%) |
 
 ## Strip-down: one output universe, receive only (29 November 2026)
 
@@ -83,8 +93,9 @@ per-slot contexts (about 9.6 KB each) on the heap, and only for slots in
 use: DMX ports that can output, plus each enabled output universe. So on
 `relay8-pico` the heap pays about 9.6 KB per enabled output universe (one
 by default) and nothing for its receive-only DMX port. Free heap and its
-low-water mark under load still need measuring on the bench
-([`BENCH-STAGE1.md`](BENCH-STAGE1.md), 7.1).
+low-water mark under load were checked on the bench
+([`BENCH-STAGE1.md`](BENCH-STAGE1.md), 7.1, passed 29 November 2026; the
+figures were not recorded here).
 
 ## Stage 0, after the rename and `relay8-pico` (29 November 2026)
 

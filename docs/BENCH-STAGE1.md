@@ -1,9 +1,10 @@
 # Stage 1 bench checklist: `relay8-pico`
 
-Nothing in Stage 1 or the strip-down has run on hardware yet (Stage 1 was
-flashed once; the strip-down followed). Everything below was compiled and,
-where it is plain C, host-tested. These checks are what's left. Do them
-in order: the early ones protect the board and the loads.
+**Result: every check below passed on the first unit with 1.0.0-beta.1
+(29 November 2026, reported by the owner), which led to release 1.0.0.**
+Run them again on a new unit or after changes to `main/`, the board file or
+the relay driver. Do them in order: the early ones protect the board and the
+loads.
 
 **Kit:** ESP32-PICO-KIT V4.1 on the relay unit, the 8-relay board (active
 low), the DMX transceiver on port 1 (in and out XLRs wired in parallel), a

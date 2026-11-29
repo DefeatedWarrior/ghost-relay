@@ -10,12 +10,14 @@ host-tested, and flashed once on the owner's unit. After that flash the owner as
 the strip-down below. The strip-down runs on the unit (29 November 2026:
 the owner reports it working; a 12-minute log showed two Art-Net sources
 merged, steady memory, and the 3 s timeout that led to the 10 s default).
-The 10 s build and the full bench checklist have not run yet.
+The owner then ran the full bench checklist on the unit with 1.0.0-beta.1
+(the 10 s build): every check passed (29 November 2026). Released as 1.0.0.
 
 ### Stage 1 progress
 
-Built for every board (full and minimal builds) and host-tested; nothing has
-run on hardware. The bench checks are in [`BENCH-STAGE1.md`](BENCH-STAGE1.md).
+Built for every board (full and minimal builds) and host-tested. On
+`relay8-pico` the bench checks in [`BENCH-STAGE1.md`](BENCH-STAGE1.md) all
+passed (29 November 2026, reported by the owner).
 
 - Ghostlight boards dropped; host tests build as `esp32-devkitc`, plus a
   `relay8-pico` variant (`tests/host/stubs_relay8/`).
@@ -50,7 +52,7 @@ run on hardware. The bench checks are in [`BENCH-STAGE1.md`](BENCH-STAGE1.md).
 
 Not covered by host tests (in `main/`, which the host tests don't build):
 the output task, the LED choice, the power-cycle count, the RDM address
-sync and the web handlers. They are on the bench list.
+sync and the web handlers. The bench checklist covered them, and they passed.
 
 ## The owner's decisions (29 November 2026)
 
@@ -300,6 +302,13 @@ pins while Wi-Fi is on.
   `sdkconfig.defaults` keeps it out of releases and the flasher;
   `esp32-devkitc` and `esp32s3-devkitc` have it until they get relays
   (Stage 2). CI still builds them.
+
+## Release 1.0.0 (29 November 2026)
+
+- The owner ran the whole of `BENCH-STAGE1.md` on the first unit with
+  1.0.0-beta.1 and every check passed. Same code, `PROJECT_VER` 1.0.0, tag
+  `v1.0.0`: a full release, which the flasher's sync picks up.
+- Stage 1 ends here. Stage 2 waits for the owner's go-ahead.
 
 ## Source timeout (29 November 2026, after a bench log)
 

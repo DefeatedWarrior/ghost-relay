@@ -5,9 +5,8 @@ for ESP32 relay boards: each relay sits on one DMX address and switches on
 and off with it, so a lighting console can run house lights, smoke machines,
 motors or anything on a contactor like a dimmer channel.
 
-> **Pre-release (1.0.0-beta.1).** Built for every board and tested on a
-> computer (unit tests and fuzzing). The first unit runs it; the full bench
-> checklist is still to do. See [Status and Known Issues](Status-and-Known-Issues.md).
+> **Version 1.0.0.** Tested on a computer (unit tests and fuzzing) and on
+> the bench with the 8-relay unit. See [Status and Known Issues](Status-and-Known-Issues.md).
 
 ## Where to go
 

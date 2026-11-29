@@ -18,4 +18,5 @@ doesn't start properly, the unit goes back to the old one on its own.
 ## Pre-releases
 
 Versions with a `-` in them, such as `1.0.0-beta.1`, are pre-releases:
-built and tested on a computer, with bench checks still to do.
+built and tested on a computer, with bench checks still to do. The flasher
+offers the newest release, pre-release or not.
