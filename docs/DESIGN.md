@@ -303,6 +303,35 @@ pins while Wi-Fi is on.
   `esp32-devkitc` and `esp32s3-devkitc` have it until they get relays
   (Stage 2). CI still builds them.
 
+## Wired DMX glitch filter and the switch log: 1.0.1 (1 December 2026)
+
+The owner saw relays click now and then. Two logs: a stray Art-Net sender
+(10.2.70.58, no name, universe 0) joined for three minutes, merged highest
+wins with the wired DMX; after it went, the wired line (not terminated) was
+the only source and the clicks went on. A relay switched on the first frame
+at "On at" or above, so one frame changed by noise (DMX has no checksum;
+the 5 framing errors in the log were only the ones the UART could see)
+clicked it for the 100 ms hold.
+
+- **Glitch filter** (`components/dmx_handler/dmx_glitch.c`, wired input
+  only: network packets have UDP checksums). Per slot: a level within 32 of
+  the frame before is steady; a slot follows the line once it has been
+  steady for 3 frames in a row. A jump is taken on its third frame (about
+  46 ms late at 44 frames a second), a fade of up to 32 a frame is followed
+  at once, a one- or two-frame jump never gets through. Jumps that go
+  straight back are counted (`glitches` in the port stats; the 30 s log
+  line says "glitches kept out"). After a signal loss it starts again from
+  zero. 1 KB per DMX port. Not a setting: the delay is far below a relay's
+  own and a console fade never trips it.
+- **Switch log** (`main/app_outputs.c`): one line for every relay that
+  switches, with the reason, and for DMX the level, the address and what
+  each source in the output sends there
+  (`merge_engine_slot_sources()`), for example
+  `Relay 3 on: level 200 at address 3 (DMX in 200, Art-Net 10.2.70.58 0)`.
+  Only switch channels: level outputs would fill the log.
+- The bench check for 1.0.1 (BENCH-STAGE1.md, 2.13 to 2.15) has not run.
+  The line still wants terminating.
+
 ## Release 1.0.0 (29 November 2026)
 
 - The owner ran the whole of `BENCH-STAGE1.md` on the first unit with

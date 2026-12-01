@@ -22,6 +22,19 @@ data to the network.
   or the network wins.
 - **Protocol**: Art-Net and sACN, Art-Net only, or sACN only.
 
+## Noise on wired DMX
+
+DMX has no checksum, so noise on the line (no terminator at the end of the
+line, a long or poor cable, mains wiring alongside) can change a level for
+one frame. Ghost Relay only takes a jump in a wired level once it has lasted
+three frames, about 46 ms, so a one-frame glitch can't click a relay. A fade
+is followed without delay. The log line every 30 s counts the glitches kept
+out: if it keeps rising, fix the line (terminate the last device with
+120 Ω across A and B).
+
+Every relay switch is logged with the level and which source sent it, for
+example `Relay 3 on: level 200 at address 3 (DMX in 200, Art-Net 10.2.70.58 0)`.
+
 ## When a source stops
 
 - A network source is **lost after 10 s** of silence by default ("Source

@@ -45,6 +45,9 @@ tools/build.sh relay8-pico flash monitor
 | 2.10 | Switching settings, "Wired against network": wired first; Art-Net and wired both sending | Wired wins. Pull the cable: Art-Net takes over. |
 | 2.12 | Two Art-Net programs on the same laptop, same universe: one holds channel 1 at 255, the other at 0 | Relay 1 stays on, steady (HTP). Stop the first program: off after the source timeout (10 s by default). |
 | 2.11 | Art-Net on universe 5 (not the one set) | Relays don't follow; the log says `not routed` at most every 5 s. |
+| 2.13 (1.0.1) | Channel 1 to 255, then 0 | Each switch logs a line: `Relay 1 on: level 255 at address 1 (DMX in 255)`, then `Relay 1 off: ...`. |
+| 2.14 (1.0.1) | Leave the unterminated line running for an hour with relays off | No clicks. The 30 s line's `glitches kept out` may rise: each one is a click 1.0.0 would have made. Then terminate the last device (120 Ω across A and B) and watch the count stop rising. |
+| 2.15 (1.0.1) | A fast cue (snap 0 to full) and a slow fade through 128 | Relay follows the snap within about 50 ms of the console; follows the fade as before. |
 
 ## 3. Never transmits on the DMX line
 

@@ -81,6 +81,8 @@ static struct {
     bool identify;          /* what the responder's IDENTIFY_DEVICE says */
     int responses;
     uint8_t level;          /* slot 1 of every level frame */
+    const uint8_t *script;  /* or slot 1 frame by frame (then level) */
+    int script_len, frame_no;
 } drv;
 
 bool dmx_driver_install(dmx_port_t n, const dmx_config_t *c, const dmx_personality_t *p, int count)
@@ -132,7 +134,10 @@ size_t dmx_receive(dmx_port_t n, dmx_packet_t *pkt, TickType_t w)
     if (drv.rx_left) {                  /* a packet every 23 ms */
         drv.rx_left--;
         T += 23000;
-        if (!drv.rdm) s_seq++;          /* a level frame the interrupt saved */
+        if (!drv.rdm) {
+            s_seq++;                    /* a level frame the interrupt saved */
+            drv.frame_no++;
+        }
         *pkt = (dmx_packet_t){.err = DMX_OK, .sc = drv.rdm ? 0xCC : 0, .size = DMX_FRAME_SIZE,
                               .is_rdm = drv.rdm};
         if (drv.rx_left == 0 && drv.silent_left == 0) P1->run = false;
@@ -147,20 +152,22 @@ size_t dmx_read_received(dmx_port_t n, void *d, size_t len, uint32_t *seq)
 {
     (void)n;
     memset(d, 0, len);
-    ((uint8_t *)d)[1] = drv.level;
+    int f = drv.frame_no - 1;
+    ((uint8_t *)d)[1] = drv.script && f >= 0 && f < drv.script_len ? drv.script[f] : drv.level;
     *seq = s_seq;
     return s_seq ? len : 0;
 }
 
 /* ---- callbacks ----------------------------------------------------------- */
 
-static struct { int frames, losses, idents; uint8_t first; bool ident; size_t size; } cb;
+static struct { int frames, losses, idents; uint8_t first, max; bool ident; size_t size; } cb;
 
 static void on_rx(uint8_t port, const uint8_t *data, size_t size, void *ud)
 {
     (void)port; (void)ud;
     cb.frames++;
     cb.first = data[0];
+    if (data[0] > cb.max) cb.max = data[0];
     cb.size = size;
 }
 static void on_loss(uint8_t port, void *ud) { (void)port; (void)ud; cb.losses++; }
@@ -243,6 +250,36 @@ static void test_frames_reach_the_callback(void)
     CHECK_EQ(an.slots_max, 512);
     CHECK_EQ(an.frames, 50);
     CHECK_EQ(an.refresh_hz, 0);         /* the signal is gone */
+}
+
+/* Noise that changes one frame never reaches the relays; a real change does */
+static void test_glitch_kept_out(void)
+{
+    static const uint8_t s[] = {0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0};
+    configure(DMX_MODE_INPUT);
+    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
+    drv.script = s;
+    drv.script_len = drv.rx_left = (int)sizeof(s);
+    input_task(P1);
+    CHECK_EQ(cb.frames, (int)sizeof(s));
+    CHECK_EQ(cb.max, 0);
+    dmx_port_status_t st;
+    CHECK_EQ(dmx_handler_get_port_status(1, &st), ESP_OK);
+    CHECK_EQ(st.stats.glitches, 1);
+}
+
+static void test_real_change_passes(void)
+{
+    static const uint8_t s[] = {0, 0, 0, 255, 255, 255, 255};
+    configure(DMX_MODE_INPUT);
+    CHECK_EQ(dmx_handler_start_port(1), ESP_OK);
+    drv.script = s;
+    drv.script_len = drv.rx_left = (int)sizeof(s);
+    input_task(P1);
+    CHECK_EQ(cb.first, 255);
+    dmx_port_status_t st;
+    CHECK_EQ(dmx_handler_get_port_status(1, &st), ESP_OK);
+    CHECK_EQ(st.stats.glitches, 0);
 }
 
 static void test_responder_answers_and_identify(void)
@@ -361,6 +398,8 @@ int main(void)
     RUN(test_install_on_dmx_core);
     RUN(test_stop_waits_for_a_slow_task);
     RUN(test_frames_reach_the_callback);
+    RUN(test_glitch_kept_out);
+    RUN(test_real_change_passes);
     RUN(test_responder_answers_and_identify);
     RUN(test_responder_start_address);
     RUN(test_install_without_the_task);

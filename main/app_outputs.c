@@ -35,6 +35,7 @@ static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
 static uint16_t s_footprint;
 static volatile bool s_hold;     /* firmware update: everything off until restart */
+static uint16_t s_last[OUTPUT_MAX];       /* values last stepped, for the switch log */
 
 static inline uint32_t now_ms(void)
 {
@@ -45,6 +46,53 @@ void app_outputs_kick(void)
 {
     TaskHandle_t t = s_task;
     if (t) xTaskNotifyGive(t);
+}
+
+/* "DMX in 200, Art-Net 10.2.70.58 0": what each source in the output sends
+ * on @p address, so the log says which one switched a relay */
+static void describe_sources(uint16_t address, char *buf, size_t len)
+{
+    merge_slot_source_t src[4];
+    uint8_t n = merge_engine_slot_sources(MERGE_SLOT_OUT, address, src, 4);
+    size_t at = 0;
+    buf[0] = 0;
+    for (uint8_t k = 0; k < n && at < len; k++) {
+        uint32_t ip = src[k].source_ip;
+        int w;
+        if (src[k].protocol == SOURCE_PROTOCOL_DMX_IN) {
+            w = snprintf(buf + at, len - at, "%sDMX in %u", k ? ", " : "", src[k].level);
+        } else {
+            w = snprintf(buf + at, len - at, "%s%s %u.%u.%u.%u %u", k ? ", " : "",
+                         src[k].protocol == SOURCE_PROTOCOL_SACN ? "sACN" : "Art-Net",
+                         (unsigned)(ip & 0xFF), (unsigned)((ip >> 8) & 0xFF),
+                         (unsigned)((ip >> 16) & 0xFF), (unsigned)((ip >> 24) & 0xFF), src[k].level);
+        }
+        if (w < 0) break;
+        at += (size_t)w;
+    }
+}
+
+/* One line for each relay that switched, with why and, for DMX, the level
+ * and which source sent it */
+static void log_switches(const uint16_t *values, const uint8_t *why)
+{
+    for (int i = 0; i < s_eng.cfg.count; i++) {
+        if (values[i] == s_last[i]) continue;
+        s_last[i] = values[i];
+        if (s_eng.cfg.ch[i].kind != OUTPUT_KIND_SWITCH) continue;
+        const char *state = values[i] ? "on" : "off";
+        uint16_t a = s_patch[i];
+        if (why[i] == OUTPUT_WHY_DATA && a) {
+            char src[96];
+            describe_sources(a, src, sizeof(src));
+            ESP_LOGI(TAG, "Relay %d %s: level %u at address %u (%s)", i + 1, state,
+                     s_levels[a - 1], a, src[0] ? src : "no source");
+        } else {
+            static const char *const whys[] = {"no data", "DMX", "DMX lost", "test", "all off"};
+            ESP_LOGI(TAG, "Relay %d %s: %s", i + 1, state,
+                     why[i] <= OUTPUT_WHY_ALL_OFF ? whys[why[i]] : "?");
+        }
+    }
 }
 
 /* Read the output universe, then step the engine */
@@ -69,9 +117,12 @@ static void step(bool force_write)
     }
 
     uint16_t values[OUTPUT_MAX];
+    uint8_t why[OUTPUT_MAX] = {0};
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool changed = output_engine_step(&s_eng, in, now_ms(), values);
+    for (int i = 0; changed && i < s_eng.cfg.count; i++) why[i] = s_eng.c[i].why;
     xSemaphoreGive(s_lock);
+    if (changed) log_switches(values, why);
     if (s_hold) {
         if (force_write) outputs_safe();
         return;

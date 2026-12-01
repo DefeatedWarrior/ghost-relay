@@ -59,12 +59,13 @@ CFLAGS_R := -std=gnu11 -g -O1 -Wall -Wno-unknown-pragmas $(SAN) -fno-sanitize=al
 # test_dmx_handler: the real dmx_handler.c on esp_dmx's real headers, driver faked.
 # uint32_t is unsigned long on Xtensa and not here, hence no format check.
 HANDLER_C := $(COMP)/dmx_handler/dmx_handler.c
+GLITCH_C  := $(COMP)/dmx_handler/dmx_glitch.c
 CFLAGS_H := -std=gnu11 -g -O1 -Wall -Wno-unknown-pragmas -Wno-format $(SAN) -fno-sanitize=alignment $(AUTO_INIT) \
             -Istubs_handler -Istubs_rdm -Istubs_dmx -Istubs -I$(DMX_SRC) -I. \
             -I$(COMP)/dmx_handler -I$(COMP)/dmx_handler/include -I$(COMP)/board/include \
             -I$(COMP)/config_manager/include -I$(COMP)/outputs/include -include stubs/sdkconfig.h -include handler_host.h
 
-TESTS    := test_outputs test_boards test_boards_relay8 test_relay8 test_artnet test_sacn test_merge test_config  test_dns test_eth_watch test_fwtag test_webstream test_dmx_rx test_dmx_rdm test_dmx_handler
+TESTS    := test_outputs test_boards test_boards_relay8 test_relay8 test_artnet test_sacn test_merge test_config  test_dns test_eth_watch test_fwtag test_webstream test_dmx_rx test_dmx_rdm test_dmx_handler test_dmx_glitch
 FUZZERS  := fuzz_artnet fuzz_sacn fuzz_config
 HDRS     := $(wildcard stubs/*.h stubs/*/*.h) fakes.h test.h packets.h
 
@@ -116,8 +117,11 @@ $(BUILD)/test_webstream: test_webstream.c $(STREAM_C) $(COMP)/web_server/web_str
 $(BUILD)/test_dmx_rdm: test_dmx_rdm.c $(RDM_SRC) $(wildcard $(DMX_SRC)/dmx/hal/*.c $(DMX_SRC)/*/include/*.h $(DMX_SRC)/dmx/hal/include/*.h stubs_rdm/*.h stubs_rdm/*/*.h stubs_dmx/*.h stubs_dmx/*/*.h) | $(BUILD)
 	$(CC) $(CFLAGS_R) -o $@ test_dmx_rdm.c $(RDM_SRC)
 
-$(BUILD)/test_dmx_handler: test_dmx_handler.c $(HANDLER_C) $(BOARD_C) $(COMP)/dmx_handler/include/dmx_handler.h $(wildcard stubs_handler/*.h stubs_handler/*/*.h stubs_rdm/*/*.h) test.h | $(BUILD)
-	$(CC) $(CFLAGS_H) -o $@ test_dmx_handler.c $(BOARD_C)
+$(BUILD)/test_dmx_handler: test_dmx_handler.c $(HANDLER_C) $(GLITCH_C) $(BOARD_C) $(COMP)/dmx_handler/include/dmx_handler.h $(COMP)/dmx_handler/include/dmx_glitch.h $(wildcard stubs_handler/*.h stubs_handler/*/*.h stubs_rdm/*/*.h) test.h | $(BUILD)
+	$(CC) $(CFLAGS_H) -o $@ test_dmx_handler.c $(GLITCH_C) $(BOARD_C)
+
+$(BUILD)/test_dmx_glitch: test_dmx_glitch.c $(GLITCH_C) $(COMP)/dmx_handler/include/dmx_glitch.h test.h | $(BUILD)
+	$(CC) $(CFLAGS_T) -I$(COMP)/dmx_handler/include -o $@ test_dmx_glitch.c $(GLITCH_C)
 
 # The fuzz harnesses with a plain main() that runs every file given to it:
 # replays the seed corpus under the unit-test compiler (no libFuzzer needed)

@@ -1,12 +1,13 @@
 # Status and Known Issues
 
-## Status (1.0.0)
+## Status (1.0.1)
 
 | Area | State |
 |---|---|
 | Builds | Every board builds without warnings |
-| Unit tests | 299 host tests and three fuzzers pass |
-| Bench checklist | Passed on the 8-relay unit: relay safety at power-up, reset, crash and update; roll-back; the factory resets; wired DMX; RDM; loss actions; two Art-Net sources |
+| Unit tests | 311 host tests and three fuzzers pass |
+| Wired DMX glitch filter and switch log (1.0.1) | Host-tested; bench check to do |
+| Bench checklist (1.0.0) | Passed on the 8-relay unit: relay safety at power-up, reset, crash and update; roll-back; the factory resets; wired DMX; RDM; loss actions; two Art-Net sources |
 | Flasher | Install and USB setup tested against a simulated unit; not part of the bench checklist |
 | Other boards | `esp32-devkitc` and `esp32s3-devkitc` build and are host-tested, but have no relays until Stage 2 |
 

@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.5)
 
 # Firmware version (shown in the web UI, ArtPollReply and the OTA image).
 # Ghost Relay numbers its own releases; it started from Ghostlight 1.2.1.
-set(PROJECT_VER "1.0.0")
+set(PROJECT_VER "1.0.1")
 
 # Board: tools/build.sh <board> passes SDKCONFIG_DEFAULTS for the board it
 # builds. Plain `idf.py build` (no SDKCONFIG_DEFAULTS given) builds

@@ -16,6 +16,7 @@
  */
 
 #include "dmx_handler.h"
+#include "dmx_glitch.h"
 #include "esp_dmx.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -72,6 +73,7 @@ typedef struct {
 
     uint8_t buffer[DMX_CHANNEL_COUNT];
     dmx_port_stats_t stats;
+    dmx_glitch_t glitch;            /* input glitch filter (input task only) */
 
     dmx_input_analysis_t an;        /* input analyser (data_mutex) */
     uint32_t an_win_start;
@@ -376,11 +378,14 @@ static void input_task(void *arg)
         /* Slots a short frame leaves out keep their last level, as fixtures
          * do, so a frame cut short (a glitch, a cable pulled mid-frame)
          * doesn't flash the channels above it to zero. After a signal loss
-         * they start from zero, for whatever source comes next. */
-        memcpy(slots_buf, &frame[1], slots);
-        if (slots < DMX_CHANNEL_COUNT && !holding) {
-            memset(slots_buf + slots, 0, DMX_CHANNEL_COUNT - slots);
+         * they start from zero, for whatever source comes next. Levels pass
+         * the glitch filter: a jump is taken once it has lasted three frames,
+         * so one frame changed by noise can't click a relay (dmx_glitch.h). */
+        if (!holding) {
+            memset(slots_buf, 0, sizeof(slots_buf));
+            dmx_glitch_reset(&p->glitch);
         }
+        uint16_t glitches = dmx_glitch_filter(&p->glitch, &frame[1], slots, slots_buf);
         holding = true;
 
         xSemaphoreTake(p->data_mutex, portMAX_DELAY);
@@ -393,6 +398,7 @@ static void input_task(void *arg)
         p->stats.frames_received++;
         p->stats.last_frame_time_ms = t;
         p->stats.last_slot_count = slots;
+        p->stats.glitches += glitches;
         p->stats.signal_present = true;
         analysis_frame(p, slots, t);
 

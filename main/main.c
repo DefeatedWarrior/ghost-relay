@@ -82,9 +82,10 @@ static void log_stats(void)
     for (int p = 1; p <= NPORTS; p++) {
         dmx_port_status_t st;
         if (dmx_handler_get_port_status(p, &st) != ESP_OK || !st.is_active) continue;
-        ESP_LOGI(TAG, "Port %d in: %" PRIu32 " frames (%u slots), signal %s, errors %" PRIu32,
+        ESP_LOGI(TAG, "Port %d in: %" PRIu32 " frames (%u slots), signal %s, errors %" PRIu32
+                 ", glitches kept out %" PRIu32,
                  p, st.stats.frames_received, st.stats.last_slot_count,
-                 st.stats.signal_present ? "yes" : "no", st.stats.error_count);
+                 st.stats.signal_present ? "yes" : "no", st.stats.error_count, st.stats.glitches);
     }
     merge_stats_t ms;
     if (merge_engine_get_stats(MERGE_SLOT_OUT, &ms) == ESP_OK) {

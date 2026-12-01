@@ -140,6 +140,28 @@ static void test_alternate_start_code_ignored(void)
 
 /* ---- HTP ------------------------------------------------------------------- */
 
+/* Which source sent a relay's level: what each source sends on an address */
+static void test_slot_sources(void)
+{
+    uint8_t a[512] = {0}, b[512] = {0};
+    a[1] = 10;
+    b[1] = 200;
+    push_artnet(1, IP_A, a, 512);
+    push_artnet(1, IP_B, b, 512);
+    get(1);
+    merge_slot_source_t s[4];
+    CHECK_EQ(merge_engine_slot_sources(1, 2, s, 4), 2);
+    CHECK_EQ(s[0].protocol, SOURCE_PROTOCOL_ARTNET);
+    CHECK_EQ(s[0].source_ip, IP_A);
+    CHECK_EQ(s[0].level, 10);
+    CHECK_EQ(s[1].source_ip, IP_B);
+    CHECK_EQ(s[1].level, 200);
+    CHECK_EQ(merge_engine_slot_sources(1, 2, s, 1), 1);     /* no more than asked */
+    CHECK_EQ(merge_engine_slot_sources(1, 0, s, 4), 0);
+    CHECK_EQ(merge_engine_slot_sources(1, 513, s, 4), 0);
+    CHECK_EQ(merge_engine_slot_sources(2, 2, s, 4), 0);     /* nothing on port 2 */
+}
+
 static void test_htp_per_slot_max(void)
 {
     uint8_t a[512] = {0}, b[512] = {0};
@@ -990,6 +1012,7 @@ int main(void)
     RUN(test_short_frame_zero_fills);
     RUN(test_alternate_start_code_ignored);
     RUN(test_htp_per_slot_max);
+    RUN(test_slot_sources);
     RUN(test_htp_priority_wins);
     RUN(test_htp_artnet_with_sacn_default_priority);
     RUN(test_new_sacn_source_held_back);

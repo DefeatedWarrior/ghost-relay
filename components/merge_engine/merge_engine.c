@@ -949,6 +949,22 @@ uint8_t merge_engine_get_sources(uint8_t port, merge_source_info_t *out, uint8_t
     return n;
 }
 
+uint8_t merge_engine_slot_sources(uint8_t port, uint16_t address, merge_slot_source_t *out, uint8_t max)
+{
+    port_ctx_t *ctx = ctx_for(port);
+    if (!ctx || !out || max == 0 || address < 1 || address > 512) return 0;
+    uint8_t n = 0;
+    xSemaphoreTake(ctx->mutex, portMAX_DELAY);
+    for (uint8_t i = 0; i < MERGE_MAX_SOURCES && n < max; i++) {
+        const source_t *s = &ctx->sources[i];
+        if (!s->in_use || !s->contributing || !s->has_levels) continue;
+        out[n++] = (merge_slot_source_t){
+            .protocol = s->protocol, .source_ip = s->ip, .level = s->levels[address - 1]};
+    }
+    xSemaphoreGive(ctx->mutex);
+    return n;
+}
+
 esp_err_t merge_engine_get_stats(uint8_t port, merge_stats_t *stats)
 {
     port_ctx_t *ctx = ctx_for(port);

@@ -39,6 +39,8 @@ typedef struct {
     uint32_t error_count;             /**< framing / overflow errors on input */
     uint32_t last_frame_time_ms;
     uint16_t last_slot_count;         /**< slots in the last input frame */
+    uint32_t glitches;                /**< one-frame level glitches the input
+                                           filter kept out (dmx_glitch.h) */
     bool signal_present;              /**< valid DMX seen recently */
 } dmx_port_stats_t;
 

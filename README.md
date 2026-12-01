@@ -17,7 +17,7 @@ The user guide is the [wiki](wiki/Home.md), also on the
 
 ## Status
 
-**Version 1.0.0. Stage 1 is done: relay output for `relay8-pico`, stripped
+**Version 1.0.1 (a glitch filter for wired DMX and a log line for each relay switch, bench check to do). Stage 1 is done: relay output for `relay8-pico`, stripped
 down to a simple receiver (one universe, one page), passed the bench
 checklist on the first unit** ([`docs/BENCH-STAGE1.md`](docs/BENCH-STAGE1.md),
 29 November 2026). Other boards build and are host-tested; they get relays

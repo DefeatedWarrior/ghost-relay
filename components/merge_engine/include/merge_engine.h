@@ -109,6 +109,13 @@ typedef struct {
     uint32_t packets;
 } merge_source_info_t;
 
+/** What one contributing source sends on one address (merge_engine_slot_sources) */
+typedef struct {
+    source_protocol_t protocol;
+    uint32_t source_ip;        /**< network byte order; the port number for DMX_IN */
+    uint8_t level;
+} merge_slot_source_t;
+
 typedef struct {
     uint32_t total_merges;     /**< output frames computed */
     uint32_t htp_merges;
@@ -209,6 +216,9 @@ esp_err_t merge_engine_blackout(uint8_t port);
 
 /** Copy up to @p max source snapshots; returns the number copied */
 uint8_t merge_engine_get_sources(uint8_t port, merge_source_info_t *out, uint8_t max);
+/** The level each source in the output sends on @p address (1-512): which
+ *  source switched a relay. Returns how many were written to @p out. */
+uint8_t merge_engine_slot_sources(uint8_t port, uint16_t address, merge_slot_source_t *out, uint8_t max);
 
 esp_err_t merge_engine_get_stats(uint8_t port, merge_stats_t *stats);
 esp_err_t merge_engine_reset_stats(uint8_t port);

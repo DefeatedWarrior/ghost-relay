@@ -16,6 +16,23 @@ load even on a board with PSRAM.
 
 The `relay8-pico` bench checklist passed with 1.0.0-beta.1 (29 November 2026); run-time heap figures were not recorded here.
 
+## 1.0.1: wired DMX glitch filter and switch log (1 December 2026)
+
+Every board and the minimal builds compile without warnings; 311 host tests
+pass. Compiled and host-tested only: the bench check (BENCH-STAGE1.md 2.13
+to 2.15) has not run. The filter adds 1 KB of static DRAM per DMX port; no
+IRAM.
+
+| Build | App image | App slot | Slot free | Static DRAM (ESP32) / D+IRAM (S3) | Static IRAM (ESP32) |
+|---|---|---|---|---|---|
+| `relay8-pico` | 1,102,049 B | 1,835,008 B | 732,959 B (40%) | 52,628 B used, 128,108 B left (29.1%) | 107,658 B used, 23,414 B left (82.1%) |
+| `relay8-pico-minimal` | 1,040,117 B | 1,835,008 B | 794,891 B (43%) | 50,524 B used, 130,212 B left (28.0%) | 104,322 B used, 26,750 B left (79.6%) |
+| `esp32-devkitc` | 1,153,777 B | 1,835,008 B | 681,231 B (37%) | 54,756 B used, 125,980 B left (30.3%) | 114,550 B used, 16,522 B left (87.4%) |
+| `esp32s3-devkitc` | 1,099,089 B | 1,703,936 B | 604,847 B (35%) | 138,691 B used, 207,165 B left (40.1%) | n/a (S3 D/IRAM shared) |
+
+Against 1.0.0, `relay8-pico`'s image grows 1,356 B and static DRAM 1,064 B
+(the filter's state for its one port).
+
 ## Release 1.0.0 (29 November 2026)
 
 `relay8-pico` only (the released board), same code as 1.0.0-beta.1 plus the
